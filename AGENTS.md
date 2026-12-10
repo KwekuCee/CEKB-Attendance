@@ -17,3 +17,4 @@
 - Developer account at /developer uses DEVELOPER_USERNAME/DEVELOPER_PASSWORD secrets; it gets totals only, never personal records.
 - Group pastor code lives in the GROUP_PASTOR_CODE secret and is checked on the server only.
 - Only church pastors and the group account can change leader hierarchy fields; the server blocks everyone else.
+- Request dashboard billing only for signed-in branch pastors/admins with a portal token; never fall back to offline data on 401/403, so expired sessions cannot bypass server authorization.

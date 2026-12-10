@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test tests/aggregate-export.test.ts tests/church-deletion.test.ts tests/developer-analytics.test.ts tests/member-status.test.ts tests/mnotify-sms.test.ts tests/billing.test.ts"
+    "test": "tsx --test tests/aggregate-export.test.ts tests/church-deletion.test.ts tests/developer-analytics.test.ts tests/member-status.test.ts tests/mnotify-sms.test.ts tests/billing.test.ts tests/billing-access.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -30,6 +30,8 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "@lovable.dev/vite-plugin-dev-server-bridge": "^1.0.2",
+    "@lovable.dev/vite-plugin-hmr-gate": "^1.8.3",
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/react": "^19.2.18",

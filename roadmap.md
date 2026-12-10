@@ -1,5 +1,10 @@
 # Roadmap
 
+## Signed-out billing authentication error
+- [x] Prevent public homepage billing calls and preserve server authorization
+- [x] Verify homepage and expired-session recovery against the real server; all 35 regression tests pass
+- [ ] Verify billing with a valid pastor/admin account — requires a church account session; managed auth sessions do not provide the app's custom portal token
+
 ## Dashboard navigation (Oct 13, 2026)
 - [x] Remove the duplicate sidebar scanner shortcut
 - [x] Reserve space for the phone navigation outside the scrolling page

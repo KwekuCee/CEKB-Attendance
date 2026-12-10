@@ -68,6 +68,8 @@ import { BillingPrompt } from './components/BillingPrompt';
 import { BillingLockScreen } from './components/BillingLockScreen';
 import { PaymentModal } from './components/PaymentModal';
 import { rawPortal } from './lib/rawPortal';
+import { getPortalToken, setPortalToken } from './lib/portalDb';
+import { shouldRequestBilling } from './lib/billingAccess';
 import type { BillingStatus } from '../supabase/functions/_shared/billing';
 
 const PublicPortal = lazy(() => import('./components/PublicPortal').then(m => ({ default: m.PublicPortal })));
@@ -147,9 +149,22 @@ export default function App() {
 
   const fetchBilling = async (targetUser?: AuthSessionUser) => {
     const current = targetUser || user;
-    if (current && (current.role === 'Church Admin' || current.role === 'Church Pastor')) {
+    const token = getPortalToken();
+    if (shouldRequestBilling(Boolean(targetUser) || isLoggedIn, current, token)) {
       try {
-        const res = await rawPortal({ action: 'billingStatus', church: current.church });
+        const res = await rawPortal({ action: 'billingStatus', church: current.church }, token);
+        // Ignore an old response after logout or a different account signs in.
+        if (getPortalToken() !== token) return;
+        if (res?.error?.code === 'AUTH_REQUIRED') {
+          clearStoredSession();
+          setPortalToken(null);
+          setBillingStatus(null);
+          setShowPaymentModal(false);
+          setIsLoggedIn(false);
+          setCurrentView('home');
+          toast.showWarning('Session expired', 'Please sign in again to continue.');
+          return;
+        }
         if (res?.success && res.billing) {
           setBillingStatus(res.billing);
         }

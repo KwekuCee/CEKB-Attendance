@@ -1,5 +1,6 @@
 // Calls portal-db actions that return their own top-level shape (login-like actions).
 import { getPortalToken, runLocalPortal } from './portalDb';
+import { isAccessDenied } from './billingAccess';
 
 const LOVABLE_SUPABASE_URL = 'https://bouwuqpzplazpwuwyphq.supabase.co';
 const CUSTOM_URL = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) || (typeof process !== 'undefined' && process.env?.VITE_SUPABASE_URL) || '';
@@ -80,6 +81,15 @@ export async function rawPortal(payload: Record<string, unknown>, token?: string
     });
     if (!res.ok) {
       const response = await readPortalResponse(res);
+      if (isAccessDenied(res.status)) {
+        return {
+          success: false,
+          error: {
+            message: res.status === 401 ? 'Please sign in again to continue.' : 'You do not have permission to perform this action.',
+            code: res.status === 401 ? 'AUTH_REQUIRED' : 'FORBIDDEN',
+          },
+        };
+      }
       if (isMaintenanceResponse(response)) {
         return withActionablePortalError(
           response || { success: false, maintenance: true, error: { message: 'The system is under maintenance.' } },

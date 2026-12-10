@@ -11,6 +11,7 @@ const FUNCTIONS_BASE = `${BASE_URL}/functions/v1/portal-db`;
 const ANON_KEY = (typeof import.meta !== 'undefined' && (import.meta.env?.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env?.VITE_SUPABASE_ANON_KEY)) || (typeof process !== 'undefined' && (process.env?.VITE_SUPABASE_PUBLISHABLE_KEY || process.env?.VITE_SUPABASE_ANON_KEY)) || '';
 
 import { supabase as cloudClient } from '../integrations/supabase/client';
+import { isAccessDenied } from './billingAccess';
 import {
   computeBillingStatus,
   formatPeriod,
@@ -1719,6 +1720,12 @@ export async function callPortal<T = any>(payload: Record<string, unknown>): Pro
     });
     if (!res.ok) {
       const body = await res.json().catch(() => null);
+      if (isAccessDenied(res.status)) {
+        return { data: null, error: {
+          message: res.status === 401 ? 'Please sign in again to continue.' : 'You do not have permission to perform this action.',
+          code: res.status === 401 ? 'AUTH_REQUIRED' : 'FORBIDDEN',
+        } };
+      }
       if (body?.maintenance || body?.error?.maintenance || body?.error?.message?.toLowerCase?.().includes('maintenance')) {
         return { data: null, error: typeof body?.error === 'string' ? { message: body.error } : (body?.error || { message: 'The system is under maintenance.' }) };
       }
