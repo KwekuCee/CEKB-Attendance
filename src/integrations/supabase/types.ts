@@ -29,6 +29,7 @@ export type Database = {
           service_type: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           church_id?: string | null
           church_name?: string | null
@@ -80,6 +81,7 @@ export type Database = {
           sent_at: string | null
           status: string
         }
+        ComputedFields: never
         Insert: {
           attempts?: number
           channel?: string
@@ -122,9 +124,10 @@ export type Database = {
           is_global: boolean | null
           setting_key: string
           setting_type: string | null
-          setting_value: Json
+          setting_value: NonNullable<Json>
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           admin_id?: string | null
           created_at?: string
@@ -132,7 +135,7 @@ export type Database = {
           is_global?: boolean | null
           setting_key: string
           setting_type?: string | null
-          setting_value: Json
+          setting_value: NonNullable<Json>
           updated_at?: string
         }
         Update: {
@@ -142,7 +145,7 @@ export type Database = {
           is_global?: boolean | null
           setting_key?: string
           setting_type?: string | null
-          setting_value?: Json
+          setting_value?: NonNullable<Json>
           updated_at?: string
         }
         Relationships: []
@@ -158,6 +161,7 @@ export type Database = {
           target_audience: string
           title: string
         }
+        ComputedFields: never
         Insert: {
           church_id?: string | null
           created_at?: string
@@ -200,6 +204,7 @@ export type Database = {
           created_at: string
           token_hash: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           token_hash: string
@@ -230,6 +235,7 @@ export type Database = {
           status: string | null
           verified_by: string | null
         }
+        ComputedFields: never
         Insert: {
           attendance_date?: string
           check_in_method?: string | null
@@ -303,6 +309,7 @@ export type Database = {
           icon: string | null
           id: number
         }
+        ComputedFields: never
         Insert: {
           action: string
           actor: string
@@ -335,43 +342,44 @@ export type Database = {
       }
       cell_reports: {
         Row: {
-          cell_attendance: Json
+          cell_attendance: NonNullable<Json>
           cell_name: string | null
           church_id: string | null
           church_name: string
           created_at: string
-          evangelism: Json
+          evangelism: NonNullable<Json>
           id: string
           leader_id: string | null
           leader_name: string
           outreach_centre: string | null
           report_date: string
-          report_grid: Json
-          souls_won_list: Json
+          report_grid: NonNullable<Json>
+          souls_won_list: NonNullable<Json>
           submitted_by: string | null
-          sunday_register: Json
+          sunday_register: NonNullable<Json>
           total_attendance: number
           total_first_timers: number
           total_offering: number
           total_souls_won: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
-          cell_attendance?: Json
+          cell_attendance?: NonNullable<Json>
           cell_name?: string | null
           church_id?: string | null
           church_name: string
           created_at?: string
-          evangelism?: Json
+          evangelism?: NonNullable<Json>
           id?: string
           leader_id?: string | null
           leader_name: string
           outreach_centre?: string | null
           report_date?: string
-          report_grid?: Json
-          souls_won_list?: Json
+          report_grid?: NonNullable<Json>
+          souls_won_list?: NonNullable<Json>
           submitted_by?: string | null
-          sunday_register?: Json
+          sunday_register?: NonNullable<Json>
           total_attendance?: number
           total_first_timers?: number
           total_offering?: number
@@ -379,21 +387,21 @@ export type Database = {
           updated_at?: string
         }
         Update: {
-          cell_attendance?: Json
+          cell_attendance?: NonNullable<Json>
           cell_name?: string | null
           church_id?: string | null
           church_name?: string
           created_at?: string
-          evangelism?: Json
+          evangelism?: NonNullable<Json>
           id?: string
           leader_id?: string | null
           leader_name?: string
           outreach_centre?: string | null
           report_date?: string
-          report_grid?: Json
-          souls_won_list?: Json
+          report_grid?: NonNullable<Json>
+          souls_won_list?: NonNullable<Json>
           submitted_by?: string | null
-          sunday_register?: Json
+          sunday_register?: NonNullable<Json>
           total_attendance?: number
           total_first_timers?: number
           total_offering?: number
@@ -435,6 +443,7 @@ export type Database = {
           status: string | null
           zone: string | null
         }
+        ComputedFields: never
         Insert: {
           admin_email: string
           admin_name: string
@@ -490,6 +499,7 @@ export type Database = {
           id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           church_id?: string | null
           church_name: string
@@ -533,6 +543,7 @@ export type Database = {
           status: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           amount: number
           church_id?: string | null
@@ -566,18 +577,19 @@ export type Database = {
           members_count: number
           name: string
           pastor_name: string
-          service_start_times: Json
+          service_start_times: NonNullable<Json>
           status: string
           updated_at: string
           zone: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
           members_count?: number
           name: string
           pastor_name?: string
-          service_start_times?: Json
+          service_start_times?: NonNullable<Json>
           status?: string
           updated_at?: string
           zone?: string
@@ -588,7 +600,7 @@ export type Database = {
           members_count?: number
           name?: string
           pastor_name?: string
-          service_start_times?: Json
+          service_start_times?: NonNullable<Json>
           status?: string
           updated_at?: string
           zone?: string
@@ -610,6 +622,7 @@ export type Database = {
           subject: string | null
           template_name: string
         }
+        ComputedFields: never
         Insert: {
           body_preview?: string | null
           channel?: string
@@ -650,6 +663,7 @@ export type Database = {
           transactional_email_ttl_minutes: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           auth_email_ttl_minutes?: number
           batch_size?: number
@@ -678,6 +692,7 @@ export type Database = {
           token: string
           used_at: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           email: string
@@ -703,6 +718,7 @@ export type Database = {
           token_hash: string
           used_at: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           email: string
@@ -744,6 +760,7 @@ export type Database = {
           promotion_status: Database["public"]["Enums"]["promotion_status_enum"]
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           cell_or_pcf_name?: string | null
           church_id?: string | null
@@ -814,6 +831,7 @@ export type Database = {
           expires_at: string
           id: string
         }
+        ComputedFields: never
         Insert: {
           attempts?: number
           code_hash: string
@@ -859,6 +877,7 @@ export type Database = {
           status: Database["public"]["Enums"]["member_status_enum"]
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           cell_leader?: string | null
           church_id?: string | null
@@ -937,6 +956,7 @@ export type Database = {
           token_hash: string
           used_at: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           email: string
@@ -964,6 +984,7 @@ export type Database = {
           created_at: string
           external_ref: string
           id: string
+          is_test: boolean
           masked_phone: string
           moolre_reference: string | null
           payer_email: string | null
@@ -973,6 +994,7 @@ export type Database = {
           status: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           amount: number
           channel: string
@@ -981,6 +1003,7 @@ export type Database = {
           created_at?: string
           external_ref: string
           id?: string
+          is_test?: boolean
           masked_phone: string
           moolre_reference?: string | null
           payer_email?: string | null
@@ -998,6 +1021,7 @@ export type Database = {
           created_at?: string
           external_ref?: string
           id?: string
+          is_test?: boolean
           masked_phone?: string
           moolre_reference?: string | null
           payer_email?: string | null
@@ -1021,6 +1045,7 @@ export type Database = {
           user_email: string | null
           user_name: string | null
         }
+        ComputedFields: never
         Insert: {
           church_id?: string | null
           church_name?: string | null
@@ -1060,6 +1085,7 @@ export type Database = {
           status: string
           target_role: Database["public"]["Enums"]["leader_type_enum"]
         }
+        ComputedFields: never
         Insert: {
           church_id?: string | null
           church_name?: string | null
@@ -1114,6 +1140,7 @@ export type Database = {
           member_id: string | null
           token_hash: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           expires_at: string
@@ -1147,6 +1174,7 @@ export type Database = {
           updated_at: string
           window_started_at: string
         }
+        ComputedFields: never
         Insert: {
           bucket_key: string
           request_count?: number
@@ -1184,6 +1212,7 @@ export type Database = {
           user_email: string
           user_name: string | null
         }
+        ComputedFields: never
         Insert: {
           church_id?: string | null
           church_name?: string | null
@@ -1240,6 +1269,7 @@ export type Database = {
           sender_id_request_id: string
           to_status: string
         }
+        ComputedFields: never
         Insert: {
           changed_by: string
           created_at?: string
@@ -1281,6 +1311,7 @@ export type Database = {
           start_time: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           church_id?: string | null
           created_at?: string
@@ -1336,6 +1367,7 @@ export type Database = {
           user_email: string
           user_name: string | null
         }
+        ComputedFields: never
         Insert: {
           actual_credits?: number | null
           church_name?: string | null
@@ -1396,6 +1428,7 @@ export type Database = {
           status: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           campaign_id: string
           failure_reason?: string | null
@@ -1434,8 +1467,9 @@ export type Database = {
           name: string
           title: string
           updated_at: string
-          variables: Json
+          variables: NonNullable<Json>
         }
+        ComputedFields: never
         Insert: {
           category?: string
           content: string
@@ -1445,7 +1479,7 @@ export type Database = {
           name: string
           title: string
           updated_at?: string
-          variables?: Json
+          variables?: NonNullable<Json>
         }
         Update: {
           category?: string
@@ -1456,7 +1490,7 @@ export type Database = {
           name?: string
           title?: string
           updated_at?: string
-          variables?: Json
+          variables?: NonNullable<Json>
         }
         Relationships: []
       }
@@ -1468,6 +1502,7 @@ export type Database = {
           metadata: Json | null
           reason: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           email: string
@@ -1507,6 +1542,7 @@ export type Database = {
           username: string
           zone: string | null
         }
+        ComputedFields: never
         Insert: {
           admin_verified?: boolean | null
           auth_user_id?: string | null
@@ -1566,7 +1602,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      apply_leader_growth_rules: { Args: never; Returns: undefined }
+      apply_leader_growth_rules: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
       confirm_leader_promotion: {
         Args: { p_promotion_id: string }
         Returns: boolean
@@ -1589,7 +1628,10 @@ export type Database = {
       }
       delete_leader_cascade: { Args: { p_leader_id: string }; Returns: boolean }
       delete_member_cascade: { Args: { p_member_id: string }; Returns: boolean }
-      email_queue_dispatch: { Args: never; Returns: undefined }
+      email_queue_dispatch: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
       enqueue_email: {
         Args: { payload: Json; queue_name: string }
         Returns: number
