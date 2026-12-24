@@ -14,6 +14,8 @@ import {
   saveServiceTypeToSupabase,
   deleteServiceTypeFromSupabase,
   fetchServiceTypesFromSupabase,
+  fetchServiceSchedulesFromSupabase,
+  setServiceStartTime,
   getStoredSession,
   saveStoredSession,
   uploadProfilePhoto,
@@ -23,10 +25,12 @@ import {
 import { exportMultiSheetExcel, exportMultiSectionCSV } from '../utils/exportUtils';
 import { ReportCodesPanel } from './ReportCodesPanel';
 import { UshersPanel } from './UshersPanel';
+import { BillingReceiptsPanel } from './BillingReceiptsPanel';
 import { Button } from './Button';
 import { rawPortal } from '../lib/rawPortal';
 import { estimateSmsCost } from '../lib/smsPricing';
 import { MemberPhoto } from './MemberPhoto';
+import { computeLateArrival, formatTime24To12, type ServiceSchedule } from '../utils/serviceTiming';
 
 interface SettingsViewProps {
   user: UserProfile | AuthSessionUser;
@@ -140,6 +144,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     'Special Service'
   ]);
   const [newServiceName, setNewServiceName] = useState('');
+  const [serviceSchedules, setServiceSchedules] = useState<Record<string, { startTime: string; lateAfterMinutes: number }>>({});
+  const [savingScheduleFor, setSavingScheduleFor] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetchServiceSchedulesFromSupabase()
+      .then((list: ServiceSchedule[]) => {
+        const map: Record<string, { startTime: string; lateAfterMinutes: number }> = {};
+        list.forEach((s) => {
+          map[s.name] = {
+            startTime: s.startTime || '',
+            lateAfterMinutes: s.lateAfterMinutes ?? 15,
+          };
+        });
+        setServiceSchedules(map);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleSaveSchedule = async (srvName: string) => {
+    const entry = serviceSchedules[srvName] || { startTime: '', lateAfterMinutes: 15 };
+    setSavingScheduleFor(srvName);
+    const ok = await setServiceStartTime(srvName, entry.startTime, entry.lateAfterMinutes);
+    setSavingScheduleFor(null);
+    if (ok) {
+      triggerToast(`Updated timing window for "${srvName}"`);
+    } else {
+      triggerToast(`Could not update timing for "${srvName}".`);
+    }
+  };
 
   // Church Admin profile states (initialized with details entered at signup)
   const [branchName, setBranchName] = useState(matchingChurch?.name || user.church || '');
@@ -770,58 +803,118 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        {/* TAB 2: Service Programs (Superadmin) */}
-        {activeTab === 'services' && isSuperadmin && (
-          <div className="bg-white/90 backdrop-blur-md border border-slate-200 rounded-2xl p-6 space-y-4 shadow-sm">
+        {/* TAB 2: Service Programs & Timing Windows */}
+        {activeTab === 'services' && (
+          <div className="bg-white/90 backdrop-blur-md border border-slate-200 rounded-2xl p-6 space-y-5 shadow-sm">
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <div>
                 <h3 className="font-headline font-bold text-base text-slate-900">
-                  Global Service Types Manager
+                  {isSuperadmin ? 'Global Service Programs & Late Cutoffs' : 'Service Start Times & Late Cutoffs'}
                 </h3>
-                <p className="text-xs text-slate-500">Service types saved to Supabase and displayed at the self check-in station</p>
+                <p className="text-xs text-slate-500">
+                  Check-ins remain open for everyone, and arrivals after the cutoff window are automatically flagged as Late.
+                </p>
               </div>
-              <span className="material-symbols-outlined text-blue-600 text-[24px]">tune</span>
+              <span className="material-symbols-outlined text-blue-600 text-[24px]">schedule</span>
             </div>
 
-            <form onSubmit={handleAddGlobalService} className="flex gap-2 max-w-xl">
-              <input
-                type="text"
-                placeholder="Enter new global service name (e.g. Wednesday Communion Service)..."
-                value={newServiceName}
-                onChange={(e) => setNewServiceName(e.target.value)}
-                className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-900 font-semibold outline-none focus:border-blue-600"
-              />
-              <button
-                type="submit"
-                className="bg-blue-700 hover:bg-blue-800 text-white font-extrabold text-xs px-4 py-2 rounded-xl cursor-pointer shrink-0 active:scale-98"
-              >
-                Add & Save to Database
-              </button>
-            </form>
+            {isSuperadmin && (
+              <form onSubmit={handleAddGlobalService} className="flex gap-2 max-w-xl">
+                <input
+                  type="text"
+                  placeholder="Enter new global service name (e.g. Wednesday Communion Service)..."
+                  value={newServiceName}
+                  onChange={(e) => setNewServiceName(e.target.value)}
+                  className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-900 font-semibold outline-none focus:border-blue-600"
+                />
+                <button
+                  type="submit"
+                  className="bg-blue-700 hover:bg-blue-800 text-white font-extrabold text-xs px-4 py-2 rounded-xl cursor-pointer shrink-0 active:scale-98"
+                >
+                  Add & Save to Database
+                </button>
+              </form>
+            )}
 
             <div className="divide-y divide-slate-100 border border-slate-200 rounded-2xl overflow-hidden">
-              {globalServiceList.map((srv, idx) => (
-                <div key={idx} className="p-3.5 flex items-center justify-between hover:bg-slate-50 transition-colors">
-                  <div className="flex items-center gap-3">
-                    <span className="material-symbols-outlined text-blue-600 text-[18px]">event_available</span>
-                    <span className="font-bold text-xs text-slate-900">{srv}</span>
+              {globalServiceList.map((srv, idx) => {
+                const draft = serviceSchedules[srv] || { startTime: '', lateAfterMinutes: 15 };
+                const preview = computeLateArrival({
+                  checkInTime: null,
+                  schedule: { name: srv, startTime: draft.startTime || null, lateAfterMinutes: draft.lateAfterMinutes },
+                });
+                return (
+                  <div key={idx} className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2.5">
+                        <span className="material-symbols-outlined text-blue-600 text-[18px]">event_available</span>
+                        <span className="font-bold text-sm text-slate-900">{srv}</span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        {draft.startTime
+                          ? `Starts ${formatTime24To12(draft.startTime)} · Flagged Late after ${preview.cutoffLabel || 'cutoff'} (+${draft.lateAfterMinutes}m grace)`
+                          : 'No start time set — all check-ins marked On Time'}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600">
+                        <span>Start:</span>
+                        <input
+                          type="time"
+                          value={draft.startTime}
+                          onChange={(e) =>
+                            setServiceSchedules((prev) => ({
+                              ...prev,
+                              [srv]: { ...draft, startTime: e.target.value },
+                            }))
+                          }
+                          className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 outline-none focus:border-blue-600"
+                        />
+                      </label>
+                      <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600">
+                        <span>Grace (min):</span>
+                        <input
+                          type="number"
+                          min="0"
+                          max="240"
+                          value={draft.lateAfterMinutes}
+                          onChange={(e) =>
+                            setServiceSchedules((prev) => ({
+                              ...prev,
+                              [srv]: { ...draft, lateAfterMinutes: Math.max(0, Number(e.target.value) || 0) },
+                            }))
+                          }
+                          className="w-16 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 outline-none focus:border-blue-600"
+                        />
+                      </label>
+                      <Button
+                        variant="primary"
+                        disabled={savingScheduleFor === srv}
+                        onClick={() => handleSaveSchedule(srv)}
+                        className="text-xs py-1.5 px-3"
+                      >
+                        {savingScheduleFor === srv ? 'Saving...' : 'Save Timing'}
+                      </Button>
+                      {isSuperadmin && (
+                        <button
+                          onClick={() => handleRemoveGlobalService(srv)}
+                          className="text-slate-400 hover:text-rose-600 p-1 cursor-pointer transition-colors"
+                          title="Delete Service Program"
+                        >
+                          <span className="material-symbols-outlined text-[18px]">delete</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs bg-emerald-50 text-emerald-700 font-bold px-2.5 py-0.5 rounded-full border border-emerald-200">
-                      Active In Database & Check-In
-                    </span>
-                    <button
-                      onClick={() => handleRemoveGlobalService(srv)}
-                      className="text-slate-400 hover:text-rose-600 p-1 cursor-pointer transition-colors"
-                      title="Delete Service Program"
-                    >
-                      <span className="material-symbols-outlined text-[18px]">delete</span>
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
+        )}
+
+        {/* TAB 2b: Subscription Billing & Receipts (Church Pastors & Church Admins) */}
+        {activeTab === 'billing' && !isSuperadmin && (user.role === 'Church Pastor' || user.role === 'Church Admin') && (
+          <BillingReceiptsPanel churchName={user.church} />
         )}
 
         {/* TAB 3: Scanner & Pass Defaults */}

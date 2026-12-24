@@ -11,6 +11,9 @@ import {
   PromotionQueueItem,
   AuthSessionUser
 } from '../types';
+import type { ServiceSchedule } from '../utils/serviceTiming';
+import { decodeFollowUpNote, type FollowUpStatus } from '../utils/followUpUtils';
+import type { BranchGoal } from '../utils/goalsAndTree';
 
 export const SESSION_STORAGE_KEY = 'gcyc_auth_session';
 
@@ -453,7 +456,8 @@ export async function fetchAttendanceFromSupabase(): Promise<AttendanceRecord[] 
       church: row.church_name,
       checkInMethod: row.check_in_method || 'QR Scan',
       leaderName: row.leader_name || 'Direct / Self',
-      pcfName: row.pcf_name || 'General PCF'
+      pcfName: row.pcf_name || 'General PCF',
+      isLate: Boolean(row.is_late)
     }));
   } catch (err) {
     console.error('Error in fetchAttendanceFromSupabase:', err);
@@ -480,6 +484,7 @@ export async function saveAttendanceToSupabase(record: AttendanceRecord): Promis
       checked_in_time: record.timestamp,
       leader_name: record.leaderName || 'Direct / Self',
       pcf_name: record.pcfName || 'General PCF',
+      is_late: Boolean(record.isLate),
       attendance_date: record.date || new Date().toISOString().slice(0, 10),
       checked_in_at: new Date().toISOString()
     };
@@ -1285,6 +1290,33 @@ export async function fetchServiceTypesFromSupabase(): Promise<string[]> {
   }
 }
 
+export async function fetchServiceSchedulesFromSupabase(): Promise<ServiceSchedule[]> {
+  const defaults: ServiceSchedule[] = [
+    { name: 'Sunday Service', startTime: '08:00', lateAfterMinutes: 15, isActive: true },
+    { name: 'Midweek Service', startTime: '18:00', lateAfterMinutes: 15, isActive: true },
+    { name: 'Special Service', startTime: null, lateAfterMinutes: 15, isActive: true },
+  ];
+  const client = getSupabase();
+  if (!client) return defaults;
+  try {
+    const { data, error } = await client
+      .from('service_types')
+      .select('id, name, is_active, start_time, late_after_minutes')
+      .eq('is_active', true)
+      .order('created_at', { ascending: true });
+    if (error || !data || data.length === 0) return defaults;
+    return data.map((r: any) => ({
+      id: r.id,
+      name: r.name,
+      startTime: r.start_time || null,
+      lateAfterMinutes: r.late_after_minutes !== undefined && r.late_after_minutes !== null ? Number(r.late_after_minutes) : 15,
+      isActive: r.is_active !== false,
+    }));
+  } catch {
+    return defaults;
+  }
+}
+
 export async function saveServiceTypeToSupabase(name: string, description?: string): Promise<boolean> {
   const trimmed = name.trim();
   if (!trimmed) return false;
@@ -1821,6 +1853,9 @@ export interface AbsenceRecord {
   serviceDate: string;
   reason?: string;
   note?: string;
+  followUpStatus?: FollowUpStatus;
+  assignedLeaderId?: string;
+  assignedLeaderName?: string;
   recordedBy?: string;
 }
 
@@ -1836,17 +1871,23 @@ export async function fetchAbsenceRecords(): Promise<AbsenceRecord[]> {
       console.warn('fetchAbsenceRecords error:', error.message);
       return [];
     }
-    return (data || []).map((row: any) => ({
-      id: row.id,
-      memberId: row.member_id,
-      memberName: row.member_name,
-      church: row.church_name || 'Unassigned',
-      serviceType: row.service_type,
-      serviceDate: row.service_date,
-      reason: row.reason || undefined,
-      note: row.note || undefined,
-      recordedBy: row.recorded_by || undefined
-    }));
+    return (data || []).map((row: any) => {
+      const decoded = decodeFollowUpNote(row.note, row.follow_up_status);
+      return {
+        id: row.id,
+        memberId: row.member_id,
+        memberName: row.member_name,
+        church: row.church_name || 'Unassigned',
+        serviceType: row.service_type,
+        serviceDate: row.service_date,
+        reason: row.reason || undefined,
+        note: decoded.note || undefined,
+        followUpStatus: decoded.status,
+        assignedLeaderId: row.assigned_leader_id || undefined,
+        assignedLeaderName: row.assigned_leader_name || undefined,
+        recordedBy: row.recorded_by || undefined,
+      };
+    });
   } catch {
     return [];
   }
@@ -1860,30 +1901,30 @@ export async function saveAbsenceFollowUp(entry: {
   serviceDate: string;
   reason: string;
   note?: string;
+  followUpStatus?: FollowUpStatus;
+  assignedLeaderId?: string;
+  assignedLeaderName?: string;
   recordedBy?: string;
 }): Promise<boolean> {
-  const client = getSupabase();
-  if (!client) return false;
   try {
-    const payload = {
-      member_id: entry.memberId,
-      member_name: entry.memberName,
-      church_id: await resolveChurchId(entry.church),
-      church_name: entry.church,
-      service_type: entry.serviceType,
-      service_date: entry.serviceDate,
+    const token = getPortalToken();
+    const res = await rawPortal({
+      action: 'saveAbsenceFollowUp',
+      memberId: entry.memberId,
+      memberName: entry.memberName,
+      church: entry.church,
+      serviceType: entry.serviceType,
+      serviceDate: entry.serviceDate,
       reason: entry.reason,
-      note: entry.note || null,
-      recorded_by: entry.recordedBy || null
-    };
-    const { error } = await client
-      .from('absence_records')
-      .upsert(payload, { onConflict: 'member_id,service_type,service_date' });
-    if (error) {
-      console.warn('saveAbsenceFollowUp error:', error.message);
-      return false;
-    }
-    return true;
+      note: entry.note || '',
+      followUpStatus: entry.followUpStatus || 'Pending',
+      assignedLeaderId: entry.assignedLeaderId,
+      assignedLeaderName: entry.assignedLeaderName,
+      recordedBy: entry.recordedBy,
+    }, token);
+    if (res?.success) return true;
+    console.warn('saveAbsenceFollowUp error:', res?.error?.message || res?.error);
+    return false;
   } catch (err) {
     console.error('Error in saveAbsenceFollowUp:', err);
     return false;
@@ -1938,11 +1979,90 @@ export async function sendQrPassEmails(recipients: QrPassRecipient[]): Promise<Q
 }
 
 export async function setServiceStartTime(name: string, startTime: string, lateAfterMinutes = 15): Promise<boolean> {
+  if (!name.trim()) return false;
+  const token = getPortalToken();
+  const res = await rawPortal({
+    action: 'saveServiceTiming',
+    name: name.trim(),
+    startTime: startTime || null,
+    lateAfterMinutes,
+  }, token);
+  if (res?.success) return true;
   const client = getSupabase();
-  if (!client || !name.trim()) return false;
+  if (!client) return false;
   const { error } = await client.from('service_types')
     .update({ start_time: startTime || null, late_after_minutes: lateAfterMinutes } as any)
     .eq('name', name.trim());
   if (error) console.warn('setServiceStartTime error:', error.message);
   return !error;
+}
+
+export async function fetchBranchGoals(): Promise<Record<string, BranchGoal>> {
+  try {
+    const token = getPortalToken();
+    if (!token) return {};
+    const res = await rawPortal({ action: 'getBranchGoals' }, token);
+    if (res?.success && res.goals && typeof res.goals === 'object') {
+      return res.goals;
+    }
+    return {};
+  } catch {
+    return {};
+  }
+}
+
+export async function saveBranchGoal(params: {
+  churchName: string;
+  monthlyAttendanceGoal: number;
+  monthlyFirstTimerGoal: number;
+}): Promise<{ success: boolean; goals?: Record<string, BranchGoal>; error?: string }> {
+  try {
+    const token = getPortalToken();
+    const res = await rawPortal({
+      action: 'saveBranchGoals',
+      ...params,
+    }, token);
+    if (res?.success) return { success: true, goals: res.goals };
+    return { success: false, error: res?.error?.message || res?.error || 'Could not save branch goal.' };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Could not save branch goal.' };
+  }
+}
+
+export interface ChurchBillingHistoryResponse {
+  success: boolean;
+  churchName?: string;
+  billing?: any;
+  subscriptions?: Array<{
+    id: string;
+    period: string;
+    periodLabel: string;
+    amount: number;
+    amountUsd: number;
+    status: string;
+    paidAt: string;
+    reference: string;
+  }>;
+  transactions?: Array<{
+    id: string;
+    period: string;
+    periodLabel: string;
+    amount: number;
+    amountUsd: number;
+    method: string;
+    phone: string;
+    reference: string;
+    status: string;
+    isTest: boolean;
+    createdAt: string;
+  }>;
+  error?: string;
+}
+
+export async function fetchChurchBillingHistory(): Promise<ChurchBillingHistoryResponse> {
+  const token = getPortalToken();
+  if (!token) return { success: false, error: 'Authentication required' };
+  const res = await rawPortal({ action: 'getChurchBillingHistory' }, token);
+  if (res?.success) return res;
+  return { success: false, error: res?.error?.message || res?.error || 'Could not load billing history.' };
 }

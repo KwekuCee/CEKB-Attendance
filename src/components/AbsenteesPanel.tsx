@@ -3,6 +3,7 @@ import { AttendanceRecord, Leader, Member } from '../types';
 import { AbsenceRecord, fetchAbsenceRecords, saveAbsenceFollowUp } from '../lib/supabaseService';
 import { useToast } from '../context/ToastContext';
 import { getMemberAttendanceCount, isFirstTimer } from '../utils/memberStatus';
+import { computeFirstTimerJourney, FOLLOW_UP_STATUSES, type FollowUpStatus } from '../utils/followUpUtils';
 
 interface AbsenteesPanelProps {
   members: Member[];
@@ -42,7 +43,7 @@ export const AbsenteesPanel: React.FC<AbsenteesPanelProps> = ({
   const [serviceType, setServiceType] = useState(serviceTypes[0] || 'Sunday Service');
   const [absences, setAbsences] = useState<AbsenceRecord[]>([]);
   const [savingId, setSavingId] = useState<string | null>(null);
-  const [drafts, setDrafts] = useState<Record<string, { reason: string; note: string }>>({});
+  const [drafts, setDrafts] = useState<Record<string, { status: FollowUpStatus; reason: string; note: string }>>({});
 
   useEffect(() => {
     fetchAbsenceRecords().then(setAbsences);
@@ -92,11 +93,17 @@ export const AbsenteesPanel: React.FC<AbsenteesPanelProps> = ({
     );
 
   const handleSave = async (member: Member) => {
-    const draft = drafts[member.id] || { reason: '', note: '' };
+    const saved = savedFor(member.id);
+    const draft = drafts[member.id] || {
+      status: saved?.followUpStatus || 'Pending',
+      reason: saved?.reason || '',
+      note: saved?.note || '',
+    };
     if (!draft.reason) {
       toast.showError('Pick a reason first.');
       return;
     }
+    const assigned = leaderFor(member);
     setSavingId(member.id);
     const ok = await saveAbsenceFollowUp({
       memberId: member.id,
@@ -106,14 +113,17 @@ export const AbsenteesPanel: React.FC<AbsenteesPanelProps> = ({
       serviceDate,
       reason: draft.reason,
       note: draft.note,
+      followUpStatus: draft.status,
+      assignedLeaderId: assigned?.id,
+      assignedLeaderName: assigned?.fullName,
       recordedBy
     });
     setSavingId(null);
     if (ok) {
-      toast.showSuccess(`Reason saved for ${member.fullName}.`);
+      toast.showSuccess(`Follow-up (${draft.status}) saved for ${member.fullName}.`);
       setAbsences(await fetchAbsenceRecords());
     } else {
-      toast.showError('Could not save the reason. Please try again.');
+      toast.showError('Could not save the follow-up. Please try again.');
     }
   };
 
@@ -196,19 +206,33 @@ export const AbsenteesPanel: React.FC<AbsenteesPanelProps> = ({
             const leaderMsg = waLink(leader?.contact || '', `Hello ${leader?.fullName || ''}, ${member.fullName} (${member.phone || 'no phone'}) missed ${serviceType} on ${serviceDate}. Please follow up and let the admin know the reason. — CE Korle Bu`);
             const memberMsg = waLink(member.phone || '', `Hello ${member.fullName}, we missed you at ${serviceType} on ${serviceDate}. We hope all is well! — CE Korle Bu`);
             const firstTimer = isFirstTimer(member, attendanceRecords);
+            const journey = firstTimer ? computeFirstTimerJourney(member, attendanceRecords) : null;
             const saved = savedFor(member.id);
-            const draft = drafts[member.id] || { reason: saved?.reason || '', note: saved?.note || '' };
+            const draft = drafts[member.id] || {
+              status: saved?.followUpStatus || 'Pending',
+              reason: saved?.reason || '',
+              note: saved?.note || '',
+            };
             return (
               <div key={member.id} className="p-4 flex flex-col sm:flex-row sm:items-center gap-3">
                 <div className="flex-1 min-w-0">
-                  <div className="font-bold text-xs text-slate-900 truncate">{member.fullName}</div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="font-bold text-xs text-slate-900 truncate">{member.fullName}</div>
+                    {saved?.followUpStatus && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                        {saved.followUpStatus}
+                      </span>
+                    )}
+                  </div>
                   <div className="text-xs text-slate-500 truncate">
                     {member.church} · {member.invitedBy || 'No leader yet'}
                   </div>
-                  {firstTimer && (
+                  {firstTimer && journey && (
                     <div className="flex flex-wrap gap-1 mt-1 text-[11px] font-semibold">
-                      <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-800">First timer</span>
-                      <span className={`px-2 py-0.5 rounded-full ${getMemberAttendanceCount(member, attendanceRecords) >= 2 ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>Services {Math.min(getMemberAttendanceCount(member, attendanceRecords), 2)}/2</span>
+                      <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                        Step {journey.stepIndex}/5 · {journey.stage}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded-full ${getMemberAttendanceCount(member, attendanceRecords) >= 2 ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>Visits {journey.visits}</span>
                       <span className={`px-2 py-0.5 rounded-full ${(member.foundationClass || 0) >= 7 ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>Foundation {member.foundationClass || 0}/7</span>
                     </div>
                   )}
@@ -219,14 +243,32 @@ export const AbsenteesPanel: React.FC<AbsenteesPanelProps> = ({
                   </div>
                   {saved && (
                     <div className="text-xs text-emerald-700 font-semibold mt-1">
-                      Recorded: {saved.reason}
+                      {saved.followUpStatus || 'Logged'}: {saved.reason}
                       {saved.note ? ` — ${saved.note}` : ''}
+                      {saved.recordedBy ? ` (by ${saved.recordedBy})` : ''}
                     </div>
                   )}
                 </div>
 
                 {!isGroupView && (
                   <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={draft.status}
+                      onChange={(e) =>
+                        setDrafts((prev) => ({
+                          ...prev,
+                          [member.id]: { ...draft, status: e.target.value as FollowUpStatus },
+                        }))
+                      }
+                      aria-label={`Follow-up status for ${member.fullName}`}
+                      className="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900 outline-none focus:bg-white focus:border-blue-600"
+                    >
+                      {FOLLOW_UP_STATUSES.map((st) => (
+                        <option key={st} value={st}>
+                          {st}
+                        </option>
+                      ))}
+                    </select>
                     <select
                       value={draft.reason}
                       onChange={(e) =>
@@ -249,7 +291,7 @@ export const AbsenteesPanel: React.FC<AbsenteesPanelProps> = ({
                         setDrafts((prev) => ({ ...prev, [member.id]: { ...draft, note: e.target.value } }))
                       }
                       placeholder="Short note (optional)"
-                      className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 outline-none focus:bg-white focus:border-blue-600 w-44"
+                      className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 outline-none focus:bg-white focus:border-blue-600 w-40"
                     />
                     <button
                       onClick={() => handleSave(member)}

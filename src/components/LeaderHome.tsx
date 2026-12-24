@@ -7,6 +7,9 @@ import { LeaderSidebar, type LeaderTab } from './LeaderSidebar';
 import { LeaderEvangelismPanel } from './LeaderEvangelismPanel';
 import { LeaderCellReportView } from './LeaderCellReportView';
 import { CellReportCodeModal } from './CellReportCodeModal';
+import { LeaderFollowUpPanel } from './LeaderFollowUpPanel';
+import { LeaderFamilyTree } from './LeaderFamilyTree';
+import { collectSubtreeLeaderKeys } from '../utils/goalsAndTree';
 
 interface Props {
   user: AuthSessionUser;
@@ -61,13 +64,30 @@ export const LeaderHome: React.FC<Props> = ({
   );
   const node = me ? tree.nodes.find((n) => n.id === me.id) : undefined;
   const below = node ? flattenLeaderNode(node) : [];
+  const subtreeKeys = useMemo(() => collectSubtreeLeaderKeys(node), [node]);
   const myMembers = me
     ? scoped.members.filter(
         (m) =>
+          (m.invitedByLeaderId && subtreeKeys.ids.has(m.invitedByLeaderId)) ||
+          (m.invitedBy && subtreeKeys.names.has(m.invitedBy.toLowerCase())) ||
           m.invitedByLeaderId === me.id ||
           (m.invitedBy || '').toLowerCase() === me.fullName.toLowerCase(),
       )
     : [];
+  const myMemberIds = useMemo(() => new Set(myMembers.map((m) => m.id)), [myMembers]);
+  const weeklyTrend = useMemo(() => {
+    const byDate = new Map<string, number>();
+    scoped.attendance.forEach((a) => {
+      if (!myMemberIds.has(a.memberId)) return;
+      const d = (a.date || '').slice(0, 10);
+      if (!d) return;
+      byDate.set(d, (byDate.get(d) || 0) + 1);
+    });
+    return Array.from(byDate.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(-8)
+      .map(([date, count]) => ({ date, count }));
+  }, [scoped.attendance, myMemberIds]);
 
   const handleCellReportClick = () => {
     if (isReportUnlocked) {
@@ -162,11 +182,11 @@ export const LeaderHome: React.FC<Props> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button variant="secondary" onClick={() => setShowWalkthrough(true)}>
-                    <span className="material-symbols-outlined text-base">school</span>
-                    <span>Watch Walkthrough</span>
+                  <Button variant="primary" onClick={() => setCurrentTab('follow_up')}>
+                    <span className="material-symbols-outlined text-base">phone_in_talk</span>
+                    <span>Follow-Up & First Timers</span>
                   </Button>
-                  <Button onClick={() => setCurrentTab('evangelism')}>
+                  <Button variant="secondary" onClick={() => setCurrentTab('evangelism')}>
                     <span className="material-symbols-outlined text-base">campaign</span>
                     <span>Evangelism Data</span>
                   </Button>
@@ -266,6 +286,20 @@ export const LeaderHome: React.FC<Props> = ({
             </div>
           )}
 
+          {/* TAB 1b: FOLLOW-UP & FIRST-TIMER JOURNEY */}
+          {currentTab === 'follow_up' && (
+            <div className="max-w-5xl">
+              <LeaderFollowUpPanel
+                churchName={user.church}
+                recordedBy={user.name}
+                leader={me}
+                members={myMembers}
+                leaders={scoped.leaders}
+                attendance={scoped.attendance}
+              />
+            </div>
+          )}
+
           {/* TAB 2: EVANGELISM & SOULWINNING */}
           {currentTab === 'evangelism' && (
             <LeaderEvangelismPanel
@@ -273,6 +307,57 @@ export const LeaderHome: React.FC<Props> = ({
               leader={me}
               onAddMember={onAddMember}
             />
+          )}
+
+          {/* TAB 2b: TEAM TREE & ATTENDANCE TRENDS */}
+          {currentTab === 'hierarchy' && (
+            <div className="space-y-6 max-w-5xl">
+              <LeaderFamilyTree
+                roots={node ? [node] : []}
+                title={`${me?.fullName || user.name}'s Leadership Family Tree`}
+                subtitle="Expand each level to inspect rolled-up members and check-ins across your cells and Bible study classes."
+                emptyMessage="Your leader record has not been linked to the branch hierarchy yet."
+              />
+
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
+                <div>
+                  <h3 className="font-headline font-bold text-base text-slate-900">
+                    Recent Service Attendance Trend (Your Flock)
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Last 8 recorded service dates across members under your leadership.
+                  </p>
+                </div>
+                {weeklyTrend.length === 0 ? (
+                  <p className="text-sm text-slate-500 py-6 text-center">
+                    No check-in history recorded for your members yet.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-8 gap-3 items-end pt-4">
+                    {weeklyTrend.map((pt) => {
+                      const maxVal = Math.max(1, ...weeklyTrend.map((x) => x.count));
+                      const hPct = Math.max(14, Math.round((pt.count / maxVal) * 100));
+                      return (
+                        <div key={pt.date} className="flex flex-col items-center gap-1.5">
+                          <span className="text-xs font-extrabold text-slate-900 tabular-nums">
+                            {pt.count}
+                          </span>
+                          <div className="w-full h-24 bg-slate-100 rounded-xl flex items-end overflow-hidden p-1">
+                            <div
+                              className="w-full rounded-lg bg-blue-600 transition-all"
+                              style={{ height: `${hPct}%` }}
+                            />
+                          </div>
+                          <span className="text-[10px] font-semibold text-slate-500">
+                            {pt.date.slice(5)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
           )}
 
           {/* TAB 3: CELL MEMBERS */}

@@ -1071,6 +1071,12 @@ function Churches({ a, act, token, load, setNotice, billingConfig, setBillingCon
   const [assignAdminTarget, setAssignAdminTarget] = useState<any>(null);
   const [selectedAdminEmail, setSelectedAdminEmail] = useState('');
   const [migrateData, setMigrateData] = useState(true);
+  const [markPaidTarget, setMarkPaidTarget] = useState<any>(null);
+  const [paidPeriod, setPaidPeriod] = useState(() => new Date().toISOString().slice(0, 7));
+  const [paidAmount, setPaidAmount] = useState('550');
+  const [paidMethod, setPaidMethod] = useState('Bank Transfer');
+  const [paidReference, setPaidReference] = useState('');
+  const [paidNote, setPaidNote] = useState('');
   const [busy, setBusy] = useState(false);
 
   // Form states for Create Church
@@ -1338,6 +1344,22 @@ function Churches({ a, act, token, load, setNotice, billingConfig, setBillingCon
               <div className="flex items-center gap-1.5">
                 <Button
                   variant="secondary"
+                  className="px-2.5 py-1 text-xs text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+                  onClick={() => {
+                    setMarkPaidTarget(c);
+                    setPaidPeriod(new Date().toISOString().slice(0, 7));
+                    setPaidAmount(String(billingConfig?.monthlyFee ?? 550));
+                    setPaidMethod('Bank Transfer');
+                    setPaidReference('');
+                    setPaidNote('');
+                  }}
+                  title="Manually record an offline/cash/bank subscription payment for this church"
+                >
+                  <span className="material-symbols-outlined text-sm mr-1">payments</span>
+                  Mark Paid
+                </Button>
+                <Button
+                  variant="secondary"
                   className="px-2.5 py-1 text-xs"
                   onClick={() => { setAssignAdminTarget(c); setSelectedAdminEmail(''); }}
                   title="Assign existing admin to this church by email"
@@ -1367,6 +1389,108 @@ function Churches({ a, act, token, load, setNotice, billingConfig, setBillingCon
           })}
         />
       </Card>
+
+      {/* Modal: Manual Mark Paid (Offline / Cash / Bank Payment) */}
+      {markPaidTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setBusy(true);
+              await act(
+                {
+                  op: 'manualMarkChurchPaid',
+                  churchName: markPaidTarget.name,
+                  period: paidPeriod,
+                  amount: Number(paidAmount) || 0,
+                  method: paidMethod,
+                  reference: paidReference.trim() || undefined,
+                  note: paidNote.trim() || undefined,
+                },
+                `Recorded manual payment for "${markPaidTarget.name}" (${paidPeriod})`,
+              );
+              setBusy(false);
+              setMarkPaidTarget(null);
+            }}
+            className="w-full max-w-md rounded-3xl border border-border bg-card p-6 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-headline font-bold">Mark Church Paid</h3>
+                <p className="text-xs text-muted-foreground">{markPaidTarget.name}</p>
+              </div>
+              <Button type="button" variant="ghost" onClick={() => setMarkPaidTarget(null)}>
+                ✕
+              </Button>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold">Billing Period *</span>
+                <input
+                  type="month"
+                  required
+                  value={paidPeriod}
+                  onChange={(e) => setPaidPeriod(e.target.value)}
+                  className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold">Amount (GH₵) *</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  required
+                  value={paidAmount}
+                  onChange={(e) => setPaidAmount(e.target.value)}
+                  className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm font-semibold"
+                />
+              </label>
+            </div>
+            <label className="block space-y-1">
+              <span className="text-xs font-semibold">Payment Method</span>
+              <select
+                value={paidMethod}
+                onChange={(e) => setPaidMethod(e.target.value)}
+                className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm"
+              >
+                <option value="Bank Transfer">Bank Transfer</option>
+                <option value="Cash">Cash</option>
+                <option value="Mobile Money (Offline)">Mobile Money (Offline)</option>
+                <option value="Cheque">Cheque</option>
+              </select>
+            </label>
+            <label className="block space-y-1">
+              <span className="text-xs font-semibold">Receipt / Reference (optional)</span>
+              <input
+                type="text"
+                value={paidReference}
+                onChange={(e) => setPaidReference(e.target.value)}
+                placeholder="Auto-generated if left blank"
+                className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm font-mono"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-xs font-semibold">Internal Note (optional)</span>
+              <input
+                type="text"
+                value={paidNote}
+                onChange={(e) => setPaidNote(e.target.value)}
+                placeholder="e.g. Verified deposit slip from Pastor"
+                className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm"
+              />
+            </label>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="secondary" onClick={() => setMarkPaidTarget(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" disabled={busy}>
+                {busy ? 'Recording...' : 'Confirm Payment'}
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Modal: Create Church */}
       {showCreate && (
@@ -3603,9 +3727,11 @@ function Settings({ a, act, billingConfig }: any) {
 
   const [billing, setBilling] = useState(() => ({
     enabled: false,
-    monthlyFee: 150,
+    monthlyFeeUsd: 50,
+    monthlyFee: 550,
     graceDays: 5,
     testMode: true,
+    exemptChurches: [] as string[],
     ...(billingConfig || {}),
   }));
 
@@ -3813,7 +3939,7 @@ function Settings({ a, act, billingConfig }: any) {
                     }`}
                   >
                     <span className="material-symbols-outlined text-xs">verified</span>
-                    Live Mode (Off)
+                    {!billing.testMode ? 'Live Mode (On)' : 'Live Mode (Off)'}
                   </button>
                   <button
                     type="button"
@@ -3825,7 +3951,7 @@ function Settings({ a, act, billingConfig }: any) {
                     }`}
                   >
                     <span className="material-symbols-outlined text-xs">science</span>
-                    Sandbox Demo (On)
+                    {billing.testMode ? 'Sandbox Demo (On)' : 'Sandbox Demo (Off)'}
                   </button>
                 </div>
               </div>

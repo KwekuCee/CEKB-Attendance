@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import type { AuthSessionUser } from '../types';
 import { Member, ViewType, AuditLogItem, ChurchBranch, AttendanceRecord, Leader } from '../types';
-import { isBirthdayInCurrentMonth, getBirthdayDayOfMonth, formatBirthdayDisplay } from '../utils/analyticsUtils';
+import { isBirthdayInCurrentMonth, getBirthdayDayOfMonth, formatBirthdayDisplay, buildLeaderAttendanceTree } from '../utils/analyticsUtils';
 import { csvQ } from '../utils/csvSafe';
 import { isFirstTimer } from '../utils/memberStatus';
+import { BranchGoalsComparison } from './BranchGoalsComparison';
+import { LeaderFamilyTree } from './LeaderFamilyTree';
 
 interface AnalyticsViewProps {
   user?: {
@@ -118,6 +120,16 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     });
     return Array.from(countByType.entries()).sort((a, b) => b[1] - a[1]);
   }, [filteredMembers, leaders]);
+
+  const scopedLeaderTree = useMemo(() => {
+    const scopedLeaders = isSuperadmin
+      ? (selectedBranch === 'All' ? leaders : leaders.filter(l => l.church === selectedBranch))
+      : leaders.filter(l => (l.church || '').toLowerCase() === targetChurchLower);
+    const scopedAtt = isSuperadmin
+      ? (selectedBranch === 'All' ? attendanceRecords : attendanceRecords.filter(a => a.church === selectedBranch))
+      : attendanceRecords.filter(a => (a.church || '').toLowerCase() === targetChurchLower);
+    return buildLeaderAttendanceTree(filteredMembers, scopedLeaders, scopedAtt);
+  }, [filteredMembers, leaders, attendanceRecords, isSuperadmin, selectedBranch, targetChurchLower]);
 
   // Occupations Map
   const occupationsMap: Record<string, number> = {};
@@ -484,6 +496,26 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         </div>
 
       </div>
+
+      {/* Branch Comparison & Monthly Goals */}
+      <BranchGoalsComparison
+        userRole={user?.role}
+        userChurch={churchName}
+        churches={churches}
+        members={members}
+        leaders={leaders}
+        attendanceRecords={attendanceRecords}
+      />
+
+      {/* Interactive Leader Family Tree */}
+      <LeaderFamilyTree
+        roots={scopedLeaderTree.roots}
+        title={
+          isSuperadmin && selectedBranch === 'All'
+            ? 'Group Leader Family Tree (PCF → Cell → BSCT)'
+            : `${isSuperadmin ? selectedBranch : churchName} Leader Family Tree`
+        }
+      />
 
     </div>
   );

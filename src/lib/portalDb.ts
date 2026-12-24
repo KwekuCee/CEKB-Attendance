@@ -12,6 +12,8 @@ const ANON_KEY = (typeof import.meta !== 'undefined' && (import.meta.env?.VITE_S
 
 import { supabase as cloudClient } from '../integrations/supabase/client';
 import { isAccessDenied } from './billingAccess';
+import { computeLateArrival, findServiceSchedule } from '../utils/serviceTiming';
+import { encodeFollowUpNote, normalizeFollowUpStatus } from '../utils/followUpUtils';
 import {
   computeBillingStatus,
   formatPeriod,
@@ -161,9 +163,9 @@ function getDefaultLocalStore(): LocalDbStore {
         },
       ],
       service_types: [
-        { id: 'srv-1', name: 'Sunday Service', description: 'Global Church Service Program', is_global: true, is_active: true, created_at: now },
-        { id: 'srv-2', name: 'Midweek Service', description: 'Global Church Service Program', is_global: true, is_active: true, created_at: now },
-        { id: 'srv-3', name: 'Special Service', description: 'Global Church Service Program', is_global: true, is_active: true, created_at: now },
+        { id: 'srv-1', name: 'Sunday Service', description: 'Global Church Service Program', is_global: true, is_active: true, start_time: '08:00', late_after_minutes: 15, created_at: now },
+        { id: 'srv-2', name: 'Midweek Service', description: 'Global Church Service Program', is_global: true, is_active: true, start_time: '18:00', late_after_minutes: 15, created_at: now },
+        { id: 'srv-3', name: 'Special Service', description: 'Global Church Service Program', is_global: true, is_active: true, start_time: null, late_after_minutes: 15, created_at: now },
       ],
       members: [],
       leaders: [],
@@ -176,7 +178,7 @@ function getDefaultLocalStore(): LocalDbStore {
         {
           id: 'set-billing-1',
           setting_key: 'billing',
-          setting_value: { enabled: false, monthlyFee: 150, graceDays: 5, testMode: true },
+          setting_value: { ...DEFAULT_BILLING_SETTINGS },
           setting_type: 'json',
           is_global: true,
         },
@@ -1451,14 +1453,19 @@ export async function runLocalPortal(payload: Record<string, any>, explicitToken
 
     if (op === 'saveBillingSettings') {
       const s = payload.settings || {};
-      const usd = Math.max(0, Number(s.monthlyFeeUsd) || 50);
-      const ghs = s.monthlyFee !== undefined && s.monthlyFee !== null ? Number(s.monthlyFee) : calculateGhsFee(usd);
+      const parsedUsd = s.monthlyFeeUsd !== undefined && s.monthlyFeeUsd !== null && !Number.isNaN(Number(s.monthlyFeeUsd))
+        ? Math.max(0, Number(s.monthlyFeeUsd))
+        : DEFAULT_BILLING_SETTINGS.monthlyFeeUsd;
+      const ghs = calculateGhsFee(parsedUsd);
+      const parsedGrace = s.graceDays !== undefined && s.graceDays !== null && !Number.isNaN(Number(s.graceDays))
+        ? Math.max(0, Math.min(31, Number(s.graceDays)))
+        : DEFAULT_BILLING_SETTINGS.graceDays;
       const toSave = {
         enabled: Boolean(s.enabled),
-        monthlyFeeUsd: usd,
+        monthlyFeeUsd: parsedUsd,
         fixedExchangeRate: FIXED_EXCHANGE_RATE,
         monthlyFee: ghs,
-        graceDays: Math.max(0, Math.min(31, Number(s.graceDays) || 5)),
+        graceDays: parsedGrace,
         testMode: Boolean(s.testMode),
         exemptChurches: Array.isArray(s.exemptChurches) ? s.exemptChurches : [],
       };
@@ -1562,7 +1569,210 @@ export async function runLocalPortal(payload: Record<string, any>, explicitToken
       };
     }
 
+    if (op === 'manualMarkChurchPaid') {
+      const churchName = String(payload.churchName || '').trim();
+      const now = new Date();
+      const period = String(payload.period || formatPeriod(now.getUTCFullYear(), now.getUTCMonth())).trim();
+      if (!churchName) return { success: false, error: 'Church name required' };
+      const bSetting = { ...DEFAULT_BILLING_SETTINGS, ...(getSetting('billing') || {}) };
+      const defaultGhs = bSetting.monthlyFee ?? calculateGhsFee(bSetting.monthlyFeeUsd ?? 50);
+      const amount = payload.amount !== undefined && payload.amount !== null && !Number.isNaN(Number(payload.amount))
+        ? Math.max(0, Number(payload.amount))
+        : defaultGhs;
+      const method = String(payload.method || 'Offline / Manual').trim();
+      const reference = String(payload.reference || `MANUAL-${period}-${Date.now().toString(36).toUpperCase()}`).trim();
+      const note = String(payload.note || '').trim();
+      const paidAt = new Date().toISOString();
+
+      const subs = store.tables.church_subscriptions || [];
+      const existingIdx = subs.findIndex(
+        (s: any) => String(s.church_name || '').toLowerCase() === churchName.toLowerCase() && s.period === period
+      );
+      const subRow = {
+        id: existingIdx >= 0 ? subs[existingIdx].id : `sub-${Date.now()}`,
+        church_name: churchName,
+        period,
+        amount,
+        status: 'paid',
+        paid_at: paidAt,
+        payment_reference: reference,
+        created_at: paidAt,
+        updated_at: paidAt,
+      };
+      if (existingIdx >= 0) subs[existingIdx] = subRow;
+      else subs.unshift(subRow);
+      store.tables.church_subscriptions = subs;
+
+      store.tables.payment_transactions = [
+        {
+          id: `pay-${Date.now()}`,
+          church_name: churchName,
+          period,
+          amount,
+          phone: 'Manual Entry',
+          network: method,
+          external_ref: reference,
+          moolre_reference: note ? `${reference} (${note})` : reference,
+          status: 'paid',
+          is_test: false,
+          created_at: paidAt,
+          updated_at: paidAt,
+        },
+        ...(store.tables.payment_transactions || []),
+      ];
+      saveLocalStore(store);
+      return { success: true, churchName, period, amount, reference, method, paidAt };
+    }
+
     return { success: true };
+  }
+
+  if (action === 'saveAbsenceFollowUp') {
+    if (!session) return { error: { message: 'Authentication required' } };
+    if (!['Superadmin', 'Church Pastor', 'Church Admin', 'Leader'].includes(session.role)) {
+      return { error: { message: 'You do not have permission to update follow-up records.' } };
+    }
+    const followUpStatus = normalizeFollowUpStatus(payload.followUpStatus);
+    const churchName = session.role === 'Superadmin'
+      ? String(payload.church || session.church_name || '')
+      : String(session.church_name || '');
+    const record = {
+      id: `abs-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      member_id: String(payload.memberId || ''),
+      member_name: String(payload.memberName || ''),
+      church_name: churchName,
+      service_type: String(payload.serviceType || 'Sunday Service'),
+      service_date: String(payload.serviceDate || ''),
+      reason: String(payload.reason || 'Follow-up Logged'),
+      note: encodeFollowUpNote(followUpStatus, payload.note),
+      follow_up_status: followUpStatus,
+      assigned_leader_id: payload.assignedLeaderId || null,
+      assigned_leader_name: payload.assignedLeaderName || null,
+      recorded_by: session.user_name || session.user_email || session.role,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    const list = store.tables.absence_records || [];
+    const idx = list.findIndex(
+      (a: any) => a.member_id === record.member_id && a.service_type === record.service_type && a.service_date === record.service_date
+    );
+    if (idx >= 0) list[idx] = { ...list[idx], ...record, id: list[idx].id };
+    else list.unshift(record);
+    store.tables.absence_records = list;
+    saveLocalStore(store);
+    return { success: true, followUpStatus };
+  }
+
+  if (action === 'getBranchGoals') {
+    if (!session) return { error: { message: 'Authentication required' } };
+    const allGoals = getSetting('branch_goals') || {};
+    if (session.role === 'Superadmin' || session.role === 'Developer') {
+      return { success: true, goals: allGoals };
+    }
+    const own = String(session.church_name || '').toLowerCase();
+    const scoped: Record<string, any> = {};
+    for (const [k, v] of Object.entries(allGoals)) {
+      if (k.toLowerCase() === own || String((v as any)?.churchName || '').toLowerCase() === own) {
+        scoped[k] = v;
+      }
+    }
+    return { success: true, goals: scoped };
+  }
+
+  if (action === 'saveBranchGoals') {
+    if (!session) return { error: { message: 'Authentication required' } };
+    if (session.role !== 'Superadmin' && session.role !== 'Church Pastor') {
+      return { error: { message: 'Only the Group Pastor or Church Pastor can set branch goals.' } };
+    }
+    const targetChurch = session.role === 'Superadmin'
+      ? String(payload.churchName || '').trim()
+      : String(session.church_name || '').trim();
+    if (!targetChurch) return { error: { message: 'Branch name is required.' } };
+    const current = { ...(getSetting('branch_goals') || {}) };
+    current[targetChurch] = {
+      churchName: targetChurch,
+      monthlyAttendanceGoal: Math.max(0, Math.round(Number(payload.monthlyAttendanceGoal) || 0)),
+      monthlyFirstTimerGoal: Math.max(0, Math.round(Number(payload.monthlyFirstTimerGoal) || 0)),
+      updatedBy: session.user_name || session.role,
+      updatedAt: new Date().toISOString(),
+    };
+    const list = store.tables.admin_settings || [];
+    const existing = list.find((r: any) => r.setting_key === 'branch_goals');
+    if (existing) existing.setting_value = current;
+    else list.push({ id: `set-goals-${Date.now()}`, setting_key: 'branch_goals', setting_value: current, is_global: true });
+    store.tables.admin_settings = list;
+    saveLocalStore(store);
+    return { success: true, goal: current[targetChurch], goals: session.role === 'Superadmin' ? current : { [targetChurch]: current[targetChurch] } };
+  }
+
+  if (action === 'saveServiceTiming') {
+    if (!session) return { error: { message: 'Authentication required' } };
+    if (!['Superadmin', 'Church Pastor', 'Church Admin', 'Developer'].includes(session.role)) {
+      return { error: { message: 'Permission denied.' } };
+    }
+    const name = String(payload.name || '').trim();
+    const startTime = payload.startTime ? String(payload.startTime).trim() : null;
+    const lateAfterMinutes = Math.max(0, Math.min(240, Math.round(Number(payload.lateAfterMinutes ?? 15) || 0)));
+    const list = store.tables.service_types || [];
+    const existing = list.find((s: any) => String(s.name || '').toLowerCase() === name.toLowerCase());
+    if (existing) {
+      existing.start_time = startTime;
+      existing.late_after_minutes = lateAfterMinutes;
+    } else {
+      list.push({ id: `srv-${Date.now()}`, name, is_global: true, is_active: true, start_time: startTime, late_after_minutes: lateAfterMinutes, created_at: new Date().toISOString() });
+    }
+    store.tables.service_types = list;
+    saveLocalStore(store);
+    return { success: true, name, startTime, lateAfterMinutes };
+  }
+
+  if (action === 'getChurchBillingHistory') {
+    if (!session) return { error: { message: 'Authentication required' } };
+    if (session.role !== 'Church Pastor' && session.role !== 'Church Admin') {
+      return { error: { message: 'Billing history is available to Church Pastors and Church Admins only.' } };
+    }
+    const church = String(session.church_name || '').trim();
+    const bSetting = { ...DEFAULT_BILLING_SETTINGS, ...(getSetting('billing') || {}) };
+    const subs = (store.tables.church_subscriptions || []).filter(
+      (s: any) => String(s.church_name || '').toLowerCase() === church.toLowerCase()
+    );
+    const txns = (store.tables.payment_transactions || []).filter(
+      (t: any) => String(t.church_name || '').toLowerCase() === church.toLowerCase()
+    );
+    const status = computeBillingStatus({
+      date: new Date(),
+      paidPeriods: subs.filter((s: any) => s.status === 'paid').map((s: any) => s.period),
+      settings: bSetting,
+      churchName: church,
+    });
+    return {
+      success: true,
+      churchName: church,
+      billing: status,
+      subscriptions: subs.map((s: any) => ({
+        id: s.id,
+        period: s.period,
+        periodLabel: formatPeriodLabel(s.period),
+        amount: Number(s.amount) || 0,
+        amountUsd: Math.round((Number(s.amount) || 0) / FIXED_EXCHANGE_RATE),
+        status: s.status,
+        paidAt: s.paid_at || s.created_at,
+        reference: s.payment_reference || `SUB-${s.period}`,
+      })),
+      transactions: txns.map((t: any) => ({
+        id: t.id,
+        period: t.period,
+        periodLabel: formatPeriodLabel(t.period),
+        amount: Number(t.amount) || 0,
+        amountUsd: Math.round((Number(t.amount) || 0) / FIXED_EXCHANGE_RATE),
+        method: t.network || 'Mobile Money',
+        phone: t.phone || '',
+        reference: t.moolre_reference || t.external_ref || t.id,
+        status: t.status,
+        isTest: Boolean(t.is_test),
+        createdAt: t.created_at,
+      })),
+    };
   }
 
   if (action === 'query') {
@@ -1573,7 +1783,7 @@ export async function runLocalPortal(payload: Record<string, any>, explicitToken
 
     // If church subscription is locked, church pastor and church admin cannot access dashboard data actions
     if ((session?.role === 'Church Admin' || session?.role === 'Church Pastor') && table !== 'church_subscriptions') {
-      const bSetting = getSetting('billing') || { enabled: false, monthlyFee: 150, graceDays: 5, testMode: true };
+      const bSetting = { ...DEFAULT_BILLING_SETTINGS, ...(getSetting('billing') || {}) };
       if (bSetting.enabled) {
         const churchSubs = (store.tables.church_subscriptions || [])
           .filter((s: any) => String(s.church_name || '').toLowerCase() === String(session.church_name || '').toLowerCase() && s.status === 'paid')
@@ -1582,6 +1792,7 @@ export async function runLocalPortal(payload: Record<string, any>, explicitToken
           date: new Date(),
           paidPeriods: churchSubs,
           settings: bSetting,
+          churchName: session.church_name || '',
         });
         if (billingStatus.locked) {
           return { data: null, locked: true, error: { message: 'Subscription payment required to access church admin features.' } };
@@ -1636,6 +1847,19 @@ export async function runLocalPortal(payload: Record<string, any>, explicitToken
         };
         if (table === 'user_profiles' && !session) {
           record.admin_verified = true;
+        }
+        if (table === 'attendance_records') {
+          const schedules = (store.tables.service_types || []).map((s: any) => ({
+            name: s.name,
+            startTime: s.start_time || null,
+            lateAfterMinutes: s.late_after_minutes ?? 15,
+          }));
+          const matched = findServiceSchedule(record.service_type, schedules);
+          const late = computeLateArrival({
+            checkInTime: record.checked_in_time || record.checked_in_at,
+            schedule: matched,
+          });
+          record.is_late = late.isLate;
         }
         const existingIdx = rows.findIndex(
           (r) => r?.[conflictCol] != null && String(r[conflictCol]).toLowerCase() === String(record[conflictCol]).toLowerCase(),

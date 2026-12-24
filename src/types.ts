@@ -21,7 +21,7 @@ export type ViewType =
   | 'hierarchy'
   | 'evangelism';
 
-export type SettingsTab = 'profile' | 'accountability' | 'services' | 'scanner' | 'security' | 'ushers' | 'backup' | 'messaging';
+export type SettingsTab = 'profile' | 'accountability' | 'services' | 'scanner' | 'security' | 'ushers' | 'backup' | 'messaging' | 'billing';
 
 export interface EvangelismRecord {
   id: string;
@@ -137,6 +137,9 @@ export interface ServiceTypeItem {
   name: string;
   churchId?: string; // Null for global superadmin service types
   isActive: boolean;
+  startTime?: string | null;
+  lateAfterMinutes?: number;
+  closeTime?: string | null;
   createdAt: string;
 }
 
@@ -154,6 +157,7 @@ export interface AttendanceRecord {
   checkInMethod: 'QR Scan' | 'Manual Admin' | 'Self Check-In' | 'First Signup';
   leaderName?: string; // Member's assigned leader or PCF leader
   pcfName?: string; // Member's PCF or Cell name
+  isLate?: boolean;
 }
 
 export interface ChurchBranch {

@@ -54,7 +54,7 @@ const PUBLIC_READ: Record<string, string> = {
     'id, church_id, church_name, full_name, leader_type, cell_or_pcf_name, parent_leader_id, is_appointed, downstream_count, promotion_status, created_at',
   members:
     'id, church_id, church_name, full_name, gender, status, role, invited_by_leader_id, invited_by_name, service_count, foundation_class, join_date, photo_url, created_at',
-  service_types: 'id, church_id, name, description, is_global, is_active, created_at',
+  service_types: 'id, church_id, name, description, is_global, is_active, start_time, late_after_minutes, created_at',
 };
 
 /** Tables a visitor may add rows to (self check-in, self registration, sign-up). */
@@ -511,6 +511,40 @@ async function handleQuery(body: QueryRequest, session: Session | null) {
         return json({ error: { message: 'Church admins are appointed by their church pastor.' } }, 403);
       }
       r.church_name = pastor.church_name; r.role = 'Church Pastor'; r.admin_verified = false;
+    }
+  }
+
+  // Automatically compute is_late server-side for attendance check-ins (never blocks check-ins)
+  if (table === 'attendance_records' && (op === 'insert' || op === 'upsert')) {
+    const rows = (Array.isArray(body.values) ? body.values : [body.values]) as Array<Record<string, unknown>>;
+    const serviceNames = Array.from(new Set(rows.map((r) => String(r?.service_type || '').trim()).filter(Boolean)));
+    if (serviceNames.length > 0) {
+      const { data: svcRows } = await admin
+        .from('service_types')
+        .select('name, start_time, late_after_minutes')
+        .eq('is_active', true);
+      const svcMap = new Map<string, { start_time: string | null; late_after_minutes: number }>();
+      for (const s of svcRows || []) {
+        svcMap.set(String((s as any).name || '').trim().toLowerCase(), {
+          start_time: (s as any).start_time || null,
+          late_after_minutes: Number((s as any).late_after_minutes ?? 15) || 0,
+        });
+      }
+      for (const r of rows) {
+        if (!r || typeof r !== 'object') continue;
+        const sched = svcMap.get(String(r.service_type || '').trim().toLowerCase());
+        if (sched?.start_time) {
+          const startMins = parsePortalClockMinutes(sched.start_time);
+          const checkInMins = parsePortalClockMinutes(String(r.checked_in_time || r.checked_in_at || ''));
+          if (startMins !== null && checkInMins !== null) {
+            r.is_late = checkInMins > startMins + Math.max(0, sched.late_after_minutes);
+          } else {
+            r.is_late = false;
+          }
+        } else {
+          r.is_late = false;
+        }
+      }
     }
   }
 
@@ -2656,14 +2690,19 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
   if (op === 'saveBillingSettings') {
     const s = body.settings;
     if (!s || typeof s !== 'object') return json({ error: 'Invalid settings object' }, 400);
-    const usd = Math.max(0, Number(s.monthlyFeeUsd) || 50);
-    const ghs = s.monthlyFee !== undefined && s.monthlyFee !== null ? Number(s.monthlyFee) : calculateGhsFee(usd);
+    const usd = s.monthlyFeeUsd !== undefined && s.monthlyFeeUsd !== null && !Number.isNaN(Number(s.monthlyFeeUsd))
+      ? Math.max(0, Number(s.monthlyFeeUsd))
+      : DEFAULT_BILLING_SETTINGS.monthlyFeeUsd;
+    const ghs = calculateGhsFee(usd);
+    const graceDays = s.graceDays !== undefined && s.graceDays !== null && !Number.isNaN(Number(s.graceDays))
+      ? Math.max(0, Math.min(31, Number(s.graceDays)))
+      : DEFAULT_BILLING_SETTINGS.graceDays;
     const toSave: BillingSettings = {
       enabled: Boolean(s.enabled),
       monthlyFeeUsd: usd,
       fixedExchangeRate: FIXED_EXCHANGE_RATE,
       monthlyFee: ghs,
-      graceDays: Math.max(0, Math.min(31, Number(s.graceDays) || 5)),
+      graceDays,
       testMode: Boolean(s.testMode),
       exemptChurches: Array.isArray(s.exemptChurches) ? s.exemptChurches : [],
     };
@@ -2778,6 +2817,57 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
     });
   }
 
+  if (op === 'manualMarkChurchPaid') {
+    const churchName = String(body.churchName || '').trim();
+    const now = new Date();
+    const period = String(body.period || formatPeriod(now.getUTCFullYear(), now.getUTCMonth())).trim();
+    if (!churchName) return json({ error: 'Church name required' }, 400);
+    if (!/^\d{4}-\d{2}$/.test(period)) return json({ error: 'Valid billing period (YYYY-MM) required' }, 400);
+
+    const { data: bSetting } = await admin.from('admin_settings').select('setting_value').eq('setting_key', 'billing').maybeSingle();
+    const settings: BillingSettings = { ...DEFAULT_BILLING_SETTINGS, ...(bSetting?.setting_value || {}) };
+    const defaultGhs = settings.monthlyFee ?? calculateGhsFee(settings.monthlyFeeUsd ?? 50);
+    const amount = body.amount !== undefined && body.amount !== null && !Number.isNaN(Number(body.amount))
+      ? Math.max(0, Number(body.amount))
+      : defaultGhs;
+    const method = String(body.method || 'Offline / Manual').trim().slice(0, 60);
+    const reference = String(body.reference || `MANUAL-${period}-${Date.now().toString(36).toUpperCase()}`).trim().slice(0, 120);
+    const note = String(body.note || '').trim().slice(0, 300);
+    const paidAt = new Date().toISOString();
+
+    const { data: chRow } = await admin.from('churches').select('id, name').ilike('name', churchName).maybeSingle();
+    const canonicalChurch = chRow?.name || churchName;
+
+    await admin.from('church_subscriptions').upsert({
+      church_id: chRow?.id || null,
+      church_name: canonicalChurch,
+      period,
+      amount,
+      status: 'paid',
+      paid_at: paidAt,
+      payment_reference: reference,
+      updated_at: paidAt,
+    }, { onConflict: 'church_name,period' });
+
+    await admin.from('payment_transactions').insert({
+      church_id: chRow?.id || null,
+      church_name: canonicalChurch,
+      period,
+      amount,
+      phone: 'Manual Entry',
+      network: method,
+      external_ref: reference,
+      moolre_reference: note ? `${reference} (${note})` : reference,
+      status: 'paid',
+      is_test: false,
+      created_at: paidAt,
+      updated_at: paidAt,
+    });
+
+    await log(`Manually marked "${canonicalChurch}" paid for ${formatPeriodLabel(period)} (GH₵ ${amount}, ${method}, ref: ${reference})`, 'Billing');
+    return json({ success: true, churchName: canonicalChurch, period, amount, reference, method, paidAt });
+  }
+
   return json({ error: 'Unknown operation' }, 400);
 }
 
@@ -2845,6 +2935,238 @@ async function handleBillingStatus(session: Session | null, body: any) {
       churchName: church,
       paidHistory: subs || [],
     },
+  });
+}
+
+function parsePortalClockMinutes(value?: string | null): number | null {
+  if (!value) return null;
+  const trimmed = String(value).trim();
+  if (!trimmed) return null;
+  if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed)) {
+    const dt = new Date(trimmed);
+    if (!Number.isNaN(dt.getTime())) return dt.getHours() * 60 + dt.getMinutes();
+  }
+  const m = trimmed.match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?/i);
+  if (!m) return null;
+  let h = Number(m[1]);
+  const min = Number(m[2]);
+  const mer = m[3]?.toUpperCase();
+  if (Number.isNaN(h) || Number.isNaN(min) || min < 0 || min > 59) return null;
+  if (mer) {
+    if (h < 1 || h > 12) return null;
+    if (mer === 'PM' && h < 12) h += 12;
+    if (mer === 'AM' && h === 12) h = 0;
+  } else if (h < 0 || h > 23) return null;
+  return h * 60 + min;
+}
+
+async function handleSaveAbsenceFollowUp(body: any, session: Session | null) {
+  if (!session) return json({ error: { message: 'Authentication required' } }, 401);
+  if (!['Superadmin', 'Church Pastor', 'Church Admin', 'Leader'].includes(session.role)) {
+    return json({ error: { message: 'You do not have permission to update follow-up records.' } }, 403);
+  }
+  const memberId = String(body.memberId || '').trim();
+  const memberName = String(body.memberName || '').trim();
+  const serviceType = String(body.serviceType || 'Sunday Service').trim();
+  const serviceDate = String(body.serviceDate || '').trim();
+  const reason = String(body.reason || 'Follow-up Logged').trim().slice(0, 120);
+  const rawNote = String(body.note || '').trim().slice(0, 1000);
+  const validStatuses = ['Pending', 'Called', 'WhatsApp Sent', 'Visited', 'Resolved'];
+  const followUpStatus = validStatuses.includes(String(body.followUpStatus || ''))
+    ? String(body.followUpStatus)
+    : 'Pending';
+
+  if (!memberId || !memberName || !serviceDate) {
+    return json({ error: { message: 'Member and service date are required.' } }, 400);
+  }
+
+  const targetChurch = session.role === 'Superadmin'
+    ? String(body.church || session.church_name || '').trim()
+    : String(session.church_name || '').trim();
+  if (!targetChurch) return json({ error: { message: 'Church branch is required.' } }, 400);
+
+  const { data: chRow } = await admin.from('churches').select('id, name').ilike('name', targetChurch).maybeSingle();
+  const canonicalChurch = chRow?.name || targetChurch;
+  const encodedNote = rawNote ? `[${followUpStatus}] ${rawNote.replace(/^\[(Pending|Called|WhatsApp Sent|Visited|Resolved)\]\s*/i, '')}` : `[${followUpStatus}]`;
+  const recordedBy = String(session.user_name || session.user_email || session.role);
+
+  const fullPayload: Record<string, unknown> = {
+    member_id: memberId,
+    member_name: memberName,
+    church_id: chRow?.id || null,
+    church_name: canonicalChurch,
+    service_type: serviceType,
+    service_date: serviceDate,
+    reason,
+    note: encodedNote,
+    recorded_by: recordedBy,
+    follow_up_status: followUpStatus,
+    assigned_leader_id: body.assignedLeaderId ? String(body.assignedLeaderId) : null,
+    assigned_leader_name: body.assignedLeaderName ? String(body.assignedLeaderName) : null,
+  };
+
+  let { error } = await admin.from('absence_records').upsert(fullPayload, { onConflict: 'member_id,service_type,service_date' });
+  if (error && /column.*(follow_up_status|assigned_leader)/i.test(error.message || '')) {
+    const fallbackPayload = { ...fullPayload };
+    delete fallbackPayload.follow_up_status;
+    delete fallbackPayload.assigned_leader_id;
+    delete fallbackPayload.assigned_leader_name;
+    ({ error } = await admin.from('absence_records').upsert(fallbackPayload, { onConflict: 'member_id,service_type,service_date' }));
+  }
+
+  if (error) return json({ error: { message: error.message || 'Could not save follow-up.' } }, 400);
+  return json({ success: true, followUpStatus });
+}
+
+async function handleGetBranchGoals(session: Session | null) {
+  if (!session) return json({ error: { message: 'Authentication required' } }, 401);
+  const { data } = await admin.from('admin_settings').select('setting_value').eq('setting_key', 'branch_goals').maybeSingle();
+  const allGoals = (data?.setting_value && typeof data.setting_value === 'object' ? data.setting_value : {}) as Record<string, any>;
+  if (session.role === 'Superadmin' || session.role === 'Developer') {
+    return json({ success: true, goals: allGoals });
+  }
+  const own = String(session.church_name || '').trim().toLowerCase();
+  const scoped: Record<string, any> = {};
+  for (const [k, v] of Object.entries(allGoals)) {
+    if (k.toLowerCase() === own || String(v?.churchName || '').toLowerCase() === own) {
+      scoped[k] = v;
+    }
+  }
+  return json({ success: true, goals: scoped });
+}
+
+async function handleSaveBranchGoals(body: any, session: Session | null) {
+  if (!session) return json({ error: { message: 'Authentication required' } }, 401);
+  if (session.role !== 'Superadmin' && session.role !== 'Church Pastor') {
+    return json({ error: { message: 'Only the Group Pastor or Church Pastor can set branch goals.' } }, 403);
+  }
+  const targetChurch = session.role === 'Superadmin'
+    ? String(body.churchName || '').trim()
+    : String(session.church_name || '').trim();
+  if (!targetChurch) return json({ error: { message: 'Branch name is required.' } }, 400);
+
+  const attendanceGoal = Math.max(0, Math.min(100000, Math.round(Number(body.monthlyAttendanceGoal) || 0)));
+  const firstTimerGoal = Math.max(0, Math.min(50000, Math.round(Number(body.monthlyFirstTimerGoal) || 0)));
+
+  const { data } = await admin.from('admin_settings').select('setting_value').eq('setting_key', 'branch_goals').maybeSingle();
+  const current = (data?.setting_value && typeof data.setting_value === 'object' ? { ...data.setting_value } : {}) as Record<string, any>;
+
+  // Replace case-insensitive duplicate key if present
+  for (const existingKey of Object.keys(current)) {
+    if (existingKey.toLowerCase() === targetChurch.toLowerCase() && existingKey !== targetChurch) {
+      delete current[existingKey];
+    }
+  }
+  current[targetChurch] = {
+    churchName: targetChurch,
+    monthlyAttendanceGoal: attendanceGoal,
+    monthlyFirstTimerGoal: firstTimerGoal,
+    updatedBy: session.user_name || session.user_email || session.role,
+    updatedAt: new Date().toISOString(),
+  };
+
+  await admin.from('admin_settings').upsert({
+    setting_key: 'branch_goals',
+    setting_value: current,
+    setting_type: 'json',
+    is_global: true,
+  }, { onConflict: 'setting_key' });
+
+  await admin.from('audit_logs').insert({
+    actor: session.user_name || session.role,
+    action: `Updated monthly goals for ${targetChurch}: ${attendanceGoal} attendance, ${firstTimerGoal} first timers`,
+    category: 'System',
+    church_name: targetChurch,
+    icon: 'flag',
+  });
+
+  return json({ success: true, goal: current[targetChurch], goals: session.role === 'Superadmin' ? current : { [targetChurch]: current[targetChurch] } });
+}
+
+async function handleSaveServiceTiming(body: any, session: Session | null) {
+  if (!session) return json({ error: { message: 'Authentication required' } }, 401);
+  if (!['Superadmin', 'Church Pastor', 'Church Admin', 'Developer'].includes(session.role)) {
+    return json({ error: { message: 'Only church leaders and administrators can update service timings.' } }, 403);
+  }
+  const name = String(body.name || '').trim();
+  if (!name) return json({ error: { message: 'Service name is required.' } }, 400);
+  const startTime = body.startTime ? String(body.startTime).trim().slice(0, 10) : null;
+  const lateAfterMinutes = Math.max(0, Math.min(240, Math.round(Number(body.lateAfterMinutes ?? 15) || 0)));
+
+  const { data: existing } = await admin.from('service_types').select('id').ilike('name', name).maybeSingle();
+  if (existing) {
+    const { error } = await admin.from('service_types').update({
+      start_time: startTime,
+      late_after_minutes: lateAfterMinutes,
+    }).eq('id', existing.id);
+    if (error) return json({ error: { message: error.message } }, 400);
+  } else if (session.role === 'Superadmin' || session.role === 'Developer') {
+    const { error } = await admin.from('service_types').insert({
+      name,
+      description: 'Global Church Service Program',
+      is_global: true,
+      is_active: true,
+      start_time: startTime,
+      late_after_minutes: lateAfterMinutes,
+    });
+    if (error) return json({ error: { message: error.message } }, 400);
+  } else {
+    return json({ error: { message: 'Service program not found.' } }, 404);
+  }
+
+  return json({ success: true, name, startTime, lateAfterMinutes });
+}
+
+async function handleGetChurchBillingHistory(session: Session | null) {
+  if (!session) return json({ error: { message: 'Authentication required' } }, 401);
+  if (session.role !== 'Church Pastor' && session.role !== 'Church Admin') {
+    return json({ error: { message: 'Billing history is available to Church Pastors and Church Admins only.' } }, 403);
+  }
+  const church = String(session.church_name || '').trim();
+  if (!church) return json({ error: { message: 'Church branch required' } }, 400);
+
+  const [{ data: bSetting }, { data: subs }, { data: txns }] = await Promise.all([
+    admin.from('admin_settings').select('setting_value').eq('setting_key', 'billing').maybeSingle(),
+    admin.from('church_subscriptions').select('id, period, amount, status, paid_at, payment_reference, created_at').ilike('church_name', church).order('period', { ascending: false }),
+    admin.from('payment_transactions').select('id, period, amount, network, phone, external_ref, moolre_reference, status, is_test, created_at').ilike('church_name', church).order('created_at', { ascending: false }).limit(50),
+  ]);
+
+  const settings: BillingSettings = { ...DEFAULT_BILLING_SETTINGS, ...(bSetting?.setting_value || {}) };
+  const paidPeriods = (subs || []).filter((s: any) => s.status === 'paid').map((s: any) => s.period);
+  const status = computeBillingStatus({
+    date: new Date(),
+    paidPeriods,
+    settings,
+    churchName: church,
+  });
+
+  return json({
+    success: true,
+    churchName: church,
+    billing: status,
+    subscriptions: (subs || []).map((s: any) => ({
+      id: s.id,
+      period: s.period,
+      periodLabel: formatPeriodLabel(s.period),
+      amount: Number(s.amount) || 0,
+      amountUsd: Math.round((Number(s.amount) || 0) / FIXED_EXCHANGE_RATE),
+      status: s.status,
+      paidAt: s.paid_at || s.created_at,
+      reference: s.payment_reference || `SUB-${s.period}`,
+    })),
+    transactions: (txns || []).map((t: any) => ({
+      id: t.id,
+      period: t.period,
+      periodLabel: formatPeriodLabel(t.period),
+      amount: Number(t.amount) || 0,
+      amountUsd: Math.round((Number(t.amount) || 0) / FIXED_EXCHANGE_RATE),
+      method: t.network || 'Mobile Money',
+      phone: t.phone || '',
+      reference: t.moolre_reference || t.external_ref || t.id,
+      status: t.status,
+      isTest: Boolean(t.is_test),
+      createdAt: t.created_at,
+    })),
   });
 }
 
@@ -2942,6 +3264,16 @@ Deno.serve(async (req) => {
       }
       case 'billingStatus':
         return await handleBillingStatus(session, body);
+      case 'getChurchBillingHistory':
+        return await handleGetChurchBillingHistory(session);
+      case 'saveAbsenceFollowUp':
+        return await handleSaveAbsenceFollowUp(body, session);
+      case 'getBranchGoals':
+        return await handleGetBranchGoals(session);
+      case 'saveBranchGoals':
+        return await handleSaveBranchGoals(body, session);
+      case 'saveServiceTiming':
+        return await handleSaveServiceTiming(body, session);
       case 'moolreInitiate':
       case 'moolreVerifyOtp':
       case 'moolreStatus': {

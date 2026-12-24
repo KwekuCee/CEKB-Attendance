@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { AuthSessionUser } from '../types';
 import { AttendanceRecord, ChurchBranch, ViewType, Member, Leader } from '../types';
 import { useToast } from '../context/ToastContext';
@@ -6,6 +6,8 @@ import { EditRecordModal, ConfirmDeleteDialog } from './EditRecordModal';
 import { getGroupNamesForLeader, findLeaderByName } from '../utils/analyticsUtils';
 import { exportAggregateAnalyticsExcel } from '../utils/exportUtils';
 import { isFirstTimer } from '../utils/memberStatus';
+import { fetchServiceSchedulesFromSupabase } from '../lib/supabaseService';
+import { computeLateArrival, findServiceSchedule, type ServiceSchedule } from '../utils/serviceTiming';
 
 interface AttendanceViewProps {
   attendanceRecords: AttendanceRecord[];
@@ -55,6 +57,12 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const [showManualPanel, setShowManualPanel] = useState<boolean>(false);
   const [manualSearch, setManualSearch] = useState<string>('');
   const [manualService, setManualService] = useState<string>('');
+  const [filterPunctuality, setFilterPunctuality] = useState<'All' | 'On Time' | 'Late'>('All');
+  const [serviceSchedules, setServiceSchedules] = useState<ServiceSchedule[]>([]);
+
+  useEffect(() => {
+    fetchServiceSchedulesFromSupabase().then(setServiceSchedules).catch(() => {});
+  }, []);
 
   const isChurchAdmin = user?.role === 'Church Admin' || (user?.role as string) === 'Church Pastor';
   const targetChurch = user?.church || '';
@@ -99,23 +107,30 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
       ? (leaders || []).find(l => l.id === m.invitedByLeaderId)
       : findLeaderByName(m.invitedBy, leaders);
     const groups = getGroupNamesForLeader(leader?.id, leaders);
+    const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const sched = findServiceSchedule(chosenService, serviceSchedules);
+    const arrival = computeLateArrival({ checkInTime: timestamp, schedule: sched });
     onConfirmAttendance?.({
       id: `att-${Date.now()}`,
       memberId: m.id,
       memberName: m.fullName,
       memberRole: m.role || 'Member',
       serviceType: chosenService,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      timestamp,
       date: todayStr,
       verifiedBy: user?.name ? `${user.name} (recorded by hand)` : 'Church Admin',
       status: 'Confirmed',
       church: m.church || effectiveChurch || 'Unassigned',
       checkInMethod: 'Manual Admin',
       leaderName: leader?.fullName || m.invitedBy,
-      pcfName: [groups.className, groups.cellName, groups.pcfName].filter(Boolean).join(' • ') || 'General PCF'
+      pcfName: [groups.className, groups.cellName, groups.pcfName].filter(Boolean).join(' • ') || 'General PCF',
+      isLate: arrival.isLate,
     });
     setManualSearch('');
-    toast.showSuccess('Attendance recorded', `${m.fullName} is marked present for ${chosenService}.`);
+    toast.showSuccess(
+      arrival.isLate ? 'Attendance recorded (Late)' : 'Attendance recorded',
+      `${m.fullName} is marked present for ${chosenService}${arrival.isLate && arrival.cutoffLabel ? ` (past ${arrival.cutoffLabel} cutoff)` : ''}.`
+    );
   };
 
   // Filter scoped to Church Admin branch if applicable
@@ -137,6 +152,12 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     )
   );
 
+  const isRecordLate = (r: AttendanceRecord): boolean => {
+    if (typeof r.isLate === 'boolean') return r.isLate;
+    const sched = findServiceSchedule(r.serviceType, serviceSchedules);
+    return computeLateArrival({ checkInTime: r.timestamp, schedule: sched }).isLate;
+  };
+
   // Apply filters
   const filteredRecords = scopedRecords.filter(r => {
     if (!r) return false;
@@ -145,6 +166,11 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     const matchesService = filterService === 'All' || r.serviceType === filterService;
     const matchesLeader = filterLeader === 'All' || (r.leaderName && r.leaderName.toLowerCase().includes((filterLeader || '').toLowerCase()));
     const matchesChurch = isChurchAdmin ? true : (filterChurch === 'All' || r.church === filterChurch);
+    const late = isRecordLate(r);
+    const matchesPunctuality =
+      filterPunctuality === 'All' ||
+      (filterPunctuality === 'Late' && late) ||
+      (filterPunctuality === 'On Time' && !late);
 
     const query = (searchMember || '').trim().toLowerCase();
     const memName = (r.memberName || '').toLowerCase();
@@ -159,7 +185,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
       ldrName.includes(query) ||
       pcf.includes(query);
 
-    return matchesDate && matchesService && matchesLeader && matchesChurch && matchesSearch;
+    return matchesDate && matchesService && matchesLeader && matchesChurch && matchesPunctuality && matchesSearch;
   });
 
   // Calculate stats for selected date
@@ -169,6 +195,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     return member ? isFirstTimer(member, attendanceRecords) : record.memberRole === 'First Timer';
   }).length;
   const regularMembersCount = filteredRecords.filter(r => r.memberRole === 'Member' || r.memberRole === 'Leader').length;
+  const lateArrivalsCount = filteredRecords.filter(r => isRecordLate(r)).length;
 
   // Export to Excel / CSV
   const handleExportExcel = () => {
@@ -362,11 +389,16 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
 
         <div className="bg-white border border-slate-200 rounded-2xl p-4 flex items-center justify-between shadow-sm">
           <div>
-            <p className="text-xs font-bold text-slate-400 uppercase">Service Date Selected</p>
-            <p className="font-display text-sm font-extrabold text-slate-800 mt-1">{selectedDate}</p>
+            <p className="text-xs font-bold text-slate-400 uppercase">Late Arrivals ({selectedDate})</p>
+            <p className="font-display text-2xl font-extrabold text-amber-600 mt-0.5">
+              {lateArrivalsCount}
+              <span className="text-xs font-semibold text-slate-400 ml-1.5">
+                ({totalAttended > 0 ? Math.round((lateArrivalsCount / totalAttended) * 100) : 0}%)
+              </span>
+            </p>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">
-            <span className="material-symbols-outlined text-[20px]">event</span>
+          <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
+            <span className="material-symbols-outlined text-[20px]">schedule</span>
           </div>
         </div>
       </div>
@@ -375,7 +407,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
       <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm p-4 md:p-6 space-y-4">
 
         {/* Filter Controls Bar */}
-        <div data-tour="attendance-controls" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pb-4 border-b border-slate-100">
+        <div data-tour="attendance-controls" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 pb-4 border-b border-slate-100">
 
           {/* Search Box */}
           <div className="relative lg:col-span-1">
@@ -416,9 +448,23 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
               className="w-full border border-slate-200 bg-slate-50 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-blue-600"
             >
               <option value="All">All Service Types</option>
-              <option value="Sunday Service">Sunday Service</option>
-              <option value="Mid-week Service">Mid-week Service</option>
-              <option value="Youth Ministry">Youth Ministry</option>
+              {Array.from(new Set([...activeServices, ...scopedRecords.map(r => r.serviceType).filter(Boolean)])).map(svc => (
+                <option key={svc} value={svc}>{svc}</option>
+              ))}
+            </select>
+          </div>
+
+          {/* Punctuality Filter */}
+          <div>
+            <label className="block text-[9px] font-bold uppercase text-slate-400 mb-1">Arrival Timing</label>
+            <select
+              value={filterPunctuality}
+              onChange={e => setFilterPunctuality(e.target.value as 'All' | 'On Time' | 'Late')}
+              className="w-full border border-slate-200 bg-slate-50 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-blue-600"
+            >
+              <option value="All">All Arrivals</option>
+              <option value="On Time">On Time Only</option>
+              <option value="Late">Late Arrivals Only</option>
             </select>
           </div>
 
@@ -520,10 +566,22 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
 
                     {/* Status */}
                     <td className="py-3.5 px-4">
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 font-bold text-xs border border-emerald-200">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                        Confirmed
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 font-bold text-xs border border-emerald-200">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                          Confirmed
+                        </span>
+                        {isRecordLate(r) ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 font-bold text-[11px] border border-amber-200">
+                            <span className="material-symbols-outlined text-[13px]">schedule</span>
+                            Late
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold text-[11px]">
+                            On Time
+                          </span>
+                        )}
+                      </div>
                     </td>
 
                     <td className="py-3.5 px-4 text-right whitespace-nowrap">

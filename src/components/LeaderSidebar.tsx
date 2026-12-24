@@ -3,7 +3,7 @@ import type { AuthSessionUser, Leader } from '../types';
 import { Button } from './Button';
 import { MemberPhoto } from './MemberPhoto';
 
-export type LeaderTab = 'overview' | 'evangelism' | 'members' | 'cell_report';
+export type LeaderTab = 'overview' | 'follow_up' | 'evangelism' | 'members' | 'hierarchy' | 'cell_report';
 
 interface LeaderSidebarProps {
   currentTab: LeaderTab;
@@ -39,8 +39,10 @@ export const LeaderSidebar: React.FC<LeaderSidebarProps> = ({
 
   const navItems: { id: LeaderTab; label: string; icon: string }[] = [
     { id: 'overview', label: 'Overview', icon: 'space_dashboard' },
+    { id: 'follow_up', label: 'Follow-Up & First Timers', icon: 'phone_in_talk' },
     { id: 'evangelism', label: 'Evangelism & Souls', icon: 'campaign' },
     { id: 'members', label: 'My Cell Members', icon: 'group' },
+    { id: 'hierarchy', label: 'Team Tree & Trends', icon: 'account_tree' },
     { id: 'cell_report', label: 'Submit cell report', icon: 'assignment' },
   ];
 

@@ -91,11 +91,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   );
   const settingsItems: { id: SettingsTab; label: string; icon: string }[] = [
     { id: 'profile', label: isSuperadmin ? 'HQ & Group Profile' : 'Branch Profile', icon: 'account_box' },
+    ...(!isSuperadmin ? [{ id: 'billing' as const, label: 'Billing & Receipts', icon: 'receipt_long' }] : []),
     ...(canManageMessaging ? [{ id: 'messaging' as const, label: 'SMS and Messaging', icon: 'sms' }] : []),
     ...(!isSuperadmin ? [{ id: 'ushers' as const, label: 'Appoint Ushers & Scanners', icon: 'badge' }] : []),
+    { id: 'services', label: isSuperadmin ? 'Global Service Programs' : 'Service Times & Cutoffs', icon: 'tune' },
     { id: 'scanner', label: 'Scanner & Pass Defaults', icon: 'qr_code_scanner' },
     { id: 'security', label: 'Security & Auth Gate', icon: 'security' },
-    ...(isSuperadmin ? [{ id: 'services' as const, label: 'Global Service Programs', icon: 'tune' }] : []),
     { id: 'backup', label: 'Data & Backups', icon: 'backup' },
     { id: 'accountability', label: 'Activity Logs', icon: 'history' },
   ];
