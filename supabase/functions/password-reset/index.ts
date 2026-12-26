@@ -1,7 +1,12 @@
 import { rateLimit } from '../_shared/rate-limit.ts';
-import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
+import { corsHeaders as baseCorsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { sendMail as sendGmail } from '../_shared/mailer.ts';
+
+const corsHeaders = {
+  ...baseCorsHeaders,
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-portal-session',
+};
 
 
 const TOKEN_TTL_MINUTES = 60;
@@ -77,18 +82,19 @@ Deno.serve(async (req) => {
       });
 
       // Only our production domain may receive reset links.
-      const ALLOWED = ['https://gcycattendance.online', 'https://www.gcycattendance.online'];
+      const ALLOWED = ['https://www.gcycattendance.online', 'https://gcycattendance.online'];
       const requested = String(body?.origin || '').replace(/\/$/, '');
-      const origin = ALLOWED.includes(requested) ? requested : ALLOWED[0];
+      const origin = requested === 'https://gcycattendance.online'
+        ? ALLOWED[0]
+        : (ALLOWED.includes(requested) ? requested : ALLOWED[0]);
       const link = `${origin}/?reset_token=${token}`;
 
       const sendResult = await sendGmail({
         to: email,
-        fromName: 'CEKB Group',
-        subject: 'Set a new password for your CEKB account',
+        subject: 'Set a new password for your account',
         html: `<p>Hello,</p>
-<p>You asked to set a new password for your CEKB Group account.</p>
-<p><a href="${link}" style="background:#1d4ed8;color:#ffffff;padding:12px 18px;border-radius:10px;text-decoration:none;font-weight:bold;">Create a new password</a></p>
+<p>You asked to set a new password for your account.</p>
+<p><a href="${link}" style="background:#000f22;color:#ffffff;padding:12px 18px;border-radius:10px;text-decoration:none;font-weight:bold;display:inline-block;">Create a new password</a></p>
 <p>This link works once and expires in ${TOKEN_TTL_MINUTES} minutes. If you did not ask for this, you can ignore this email.</p>`,
       });
       const emailSent = sendResult.ok;

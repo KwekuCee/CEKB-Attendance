@@ -4,9 +4,14 @@ import { rateLimit } from '../_shared/rate-limit.ts';
 // POST { action: 'send', email, name?, origin? }  -> issues a token and emails a link
 // GET  ?token=...                                 -> marks the account verified, returns a page
 
-import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
+import { corsHeaders as baseCorsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { sendMail } from '../_shared/mailer.ts';
+
+const corsHeaders = {
+  ...baseCorsHeaders,
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-portal-session',
+};
 
 const TOKEN_TTL_HOURS = 24;
 
@@ -24,9 +29,13 @@ function json(body: unknown, status = 200) {
   });
 }
 
-const DEFAULT_APP_URL = 'https://gcycattendance.online';
-const ALLOWED_APP_URLS = ['https://gcycattendance.online', 'https://www.gcycattendance.online'];
-const safeAppUrl = (v?: string) => { const u = (v || '').replace(/\/$/, ''); return ALLOWED_APP_URLS.includes(u) ? u : DEFAULT_APP_URL; };
+const DEFAULT_APP_URL = 'https://www.gcycattendance.online';
+const ALLOWED_APP_URLS = ['https://www.gcycattendance.online', 'https://gcycattendance.online'];
+const safeAppUrl = (v?: string) => {
+  const u = (v || '').replace(/\/$/, '');
+  if (u === 'https://gcycattendance.online') return DEFAULT_APP_URL;
+  return ALLOWED_APP_URLS.includes(u) ? u : DEFAULT_APP_URL;
+};
 const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
 /**
@@ -73,7 +82,7 @@ Deno.serve(async (req) => {
       await admin.from('user_profiles').update({ admin_verified: true }).ilike('email', email);
       await admin
         .from('church_admin_accounts')
-        .update({ admin_verified: true })
+        .update({ admin_verified: true, email_verified: true })
         .ilike('admin_email', email);
       await admin
         .from('email_verification_tokens')
@@ -160,17 +169,19 @@ Deno.serve(async (req) => {
     });
 
     const appOrigin = safeAppUrl(String(body?.origin || ''));
+    const publicFunctionsBase = (Deno.env.get('SUPABASE_URL') || url.origin)
+      .replace(/^http:\/\//i, 'https://')
+      .replace(/\/$/, '');
     const link =
-      `${url.origin}/functions/v1/verify-email?token=${token}` +
+      `${publicFunctionsBase}/functions/v1/verify-email?token=${token}` +
       (appOrigin ? `&app=${encodeURIComponent(appOrigin)}` : '');
 
     const sendResult = await sendMail({
       to: email,
-      fromName: 'CEKB Group',
-      subject: 'Verify your email to activate your CEKB admin account',
+      subject: 'Verify your email to activate your admin account',
       html: `<p>Hello ${esc(String(name || 'there').slice(0, 80))},</p>
-<p>Please confirm this email address to activate your CEKB Group branch admin account. You will be able to sign in to your dashboard right after.</p>
-<p><a href="${link}" style="background:#1d4ed8;color:#ffffff;padding:12px 18px;border-radius:10px;text-decoration:none;font-weight:bold;">Verify my email</a></p>
+<p>Please confirm this email address to activate your church branch admin account. You will be able to sign in to your dashboard right after.</p>
+<p><a href="${link}" style="background:#000f22;color:#ffffff;padding:12px 18px;border-radius:10px;text-decoration:none;font-weight:bold;display:inline-block;">Verify my email</a></p>
 <p>This link works once and expires in ${TOKEN_TTL_HOURS} hours. If you did not create this account, you can ignore this email.</p>`,
     });
 

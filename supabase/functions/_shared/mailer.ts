@@ -24,7 +24,7 @@ export interface SendMailResult {
 
 const DEFAULT_MAIL_FROM = 'CE Korle Bu <support@gcycattendance.online>';
 const DEFAULT_REPLY_TO = 'support@gcycattendance.online';
-export const MAIL_LOGO_URL = 'https://gcycattendance.online/icon-512.png';
+export const MAIL_LOGO_URL = 'https://www.gcycattendance.online/icon-512.png';
 const FONT_HEAD = "'Sora','Segoe UI',Helvetica,Arial,sans-serif";
 const FONT_BODY = "'Manrope','Segoe UI',Helvetica,Arial,sans-serif";
 
@@ -50,10 +50,30 @@ function readEnv(name: string): string {
   return '';
 }
 
+function extractDisplayName(fromHeader: string): string {
+  const match = sanitizeHeaderValue(fromHeader).match(/^([^<>]+)<[^>]+>$/);
+  return match ? match[1].replace(/^["']|["']$/g, '').trim() : '';
+}
+
 export function resolveResendFrom(opts: Pick<SendMailOptions, 'from' | 'fromName'> = {}): string {
-  const envFrom = readEnv('RESEND_FROM_EMAIL');
-  const baseFrom = sanitizeHeaderValue(opts.from || envFrom || DEFAULT_MAIL_FROM);
-  if (!opts.from && opts.fromName) {
+  if (opts.from) {
+    return sanitizeHeaderValue(opts.from);
+  }
+  const envFrom = sanitizeHeaderValue(readEnv('RESEND_FROM_EMAIL'));
+  if (envFrom) {
+    // Preserve any display name explicitly configured in RESEND_FROM_EMAIL (e.g. "My Sender <mail@domain>").
+    if (extractDisplayName(envFrom) || !opts.fromName) {
+      return envFrom;
+    }
+    const emailMatch = envFrom.match(/<([^>]+)>/);
+    const addr = (emailMatch ? emailMatch[1] : envFrom).trim();
+    if (addr.includes('@')) {
+      return `${sanitizeHeaderValue(opts.fromName)} <${addr}>`;
+    }
+    return envFrom;
+  }
+  const baseFrom = sanitizeHeaderValue(DEFAULT_MAIL_FROM);
+  if (opts.fromName) {
     const emailMatch = baseFrom.match(/<([^>]+)>/);
     const addr = emailMatch ? emailMatch[1] : baseFrom;
     if (addr.includes('@')) {
@@ -75,7 +95,7 @@ export function htmlToText(html: string) {
 }
 
 /** Shared branded layout matching the app: black-to-navy header, white card, Sora headings, Manrope text, black buttons. */
-function withLogo(html: string, subject = 'CE Korle Bu') {
+function withLogo(html: string, subject = 'CE Korle Bu', fromHeader = '') {
   if (html.includes('data-cekb-layout')) return html;
   const body = html
     .replace(/<div style="text-align:center;padding:16px 0"><img src="[^"]*icon-512\.png"[^>]*><\/div>/g, '')
@@ -85,6 +105,7 @@ function withLogo(html: string, subject = 'CE Korle Bu') {
     .replace(/<h([1-3])([^>]*)style="/gi, `<h$1$2style="font-family:${FONT_HEAD};font-weight:800;color:#000f22;`)
     .replace(/<h([1-3])(?![^>]*style=)([^>]*)>/gi, `<h$1$2 style="font-family:${FONT_HEAD};font-weight:800;color:#000f22;margin:0 0 12px">`);
   const safeTitle = subject.replace(/[<>&"]/g, '');
+  const brandName = (extractDisplayName(fromHeader) || extractDisplayName(readEnv('RESEND_FROM_EMAIL')) || 'CEKB Group').replace(/[<>&"]/g, '');
   const replyEmail = sanitizeHeaderValue(readEnv('RESEND_REPLY_TO') || DEFAULT_REPLY_TO);
   return `<!DOCTYPE html>
 <html lang="en" dir="ltr"><head>
@@ -96,13 +117,13 @@ function withLogo(html: string, subject = 'CE Korle Bu') {
 <div data-cekb-layout style="background:#eef4fb;padding:28px 12px;font-family:${FONT_BODY};color:#0f1b2d">
 <div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:24px;overflow:hidden;border:1px solid #d6e3f2;box-shadow:0 12px 32px rgba(0,15,34,0.08)">
 <div style="background:#000f22;background-image:linear-gradient(135deg,#000f22 0%,#1b3554 60%,#3f6593 100%);padding:28px 24px;text-align:center">
-<img src="${MAIL_LOGO_URL}" alt="CE Korle Bu" width="64" height="64" style="display:inline-block;border:0;border-radius:16px;background:#ffffff;padding:6px" />
-<div style="font-family:${FONT_HEAD};color:#ffffff;font-size:20px;font-weight:800;margin-top:12px;letter-spacing:-0.01em">CEKB Group</div>
-<div style="font-family:${FONT_BODY};color:#c0e6fd;font-size:12px;margin-top:2px">Christ Embassy Korle Bu Attendance System</div>
+<img src="${MAIL_LOGO_URL}" alt="${brandName}" width="64" height="64" style="display:inline-block;border:0;border-radius:16px;background:#ffffff;padding:6px" />
+<div style="font-family:${FONT_HEAD};color:#ffffff;font-size:20px;font-weight:800;margin-top:12px;letter-spacing:-0.01em">${brandName}</div>
+<div style="font-family:${FONT_BODY};color:#c0e6fd;font-size:12px;margin-top:2px">Attendance Management Portal</div>
 </div>
 <div style="padding:28px 26px;font-family:${FONT_BODY};font-size:15px;line-height:1.65;color:#1b2b40">${body}</div>
 <div style="background:#f5f9fd;padding:16px;text-align:center;font-family:${FONT_BODY};font-size:12px;color:#5b6b80;border-top:1px solid #e3ecf6">
-CE Korle Bu &middot; Korle Bu, Accra, Ghana<br>Questions? Reply to this email or write to <a href="mailto:${replyEmail}" style="color:#3f6593">${replyEmail}</a>
+${brandName}<br>Questions? Reply to this email or write to <a href="mailto:${replyEmail}" style="color:#3f6593">${replyEmail}</a>
 </div>
 </div></div></body></html>`;
 }
@@ -195,7 +216,7 @@ export async function checkResendHealth(fetchImpl: typeof fetch = fetch): Promis
 
 /** Sends an email through Resend, falling back to Gmail only if GOOGLE_MAIL_API_KEY is configured. */
 export async function sendMail(opts: SendMailOptions): Promise<SendMailResult> {
-  opts = { ...opts, html: withLogo(opts.html, opts.subject) };
+  opts = { ...opts, html: withLogo(opts.html, opts.subject, resolveResendFrom(opts)) };
   const resend = await sendResend(opts);
   if (resend.ok) return resend;
 

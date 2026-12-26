@@ -146,15 +146,23 @@ test('Moolre SMS API sends X-API-VASKEY, formats 233 recipients, and checks bala
   assert.equal(sid.payload?.summary?.status, 'Approved');
 });
 
-test('Resend mailer supports RESEND_API_KEY, RESEND_FROM_EMAIL override, header sanitization, and health check', async () => {
+test('Resend mailer supports RESEND_API_KEY, preserves RESEND_FROM_EMAIL display name, sanitizes headers, and checks health', async () => {
   const prevKey = process.env.RESEND_API_KEY;
   const prevFrom = process.env.RESEND_FROM_EMAIL;
   try {
     process.env.RESEND_API_KEY = 're_test_key_123';
-    process.env.RESEND_FROM_EMAIL = 'CEKB Portal <noreply@example.org>';
+    process.env.RESEND_FROM_EMAIL = 'GCYC Portal <noreply@example.org>';
 
-    assert.equal(resolveResendFrom(), 'CEKB Portal <noreply@example.org>');
-    assert.equal(resolveResendFrom({ fromName: 'CEKB Attendance' }), 'CEKB Attendance <noreply@example.org>');
+    assert.equal(resolveResendFrom(), 'GCYC Portal <noreply@example.org>');
+    // Must preserve the user-configured display name instead of overwriting with fromName.
+    assert.equal(resolveResendFrom({ fromName: 'CEKB Attendance' }), 'GCYC Portal <noreply@example.org>');
+
+    // When RESEND_FROM_EMAIL is a bare email address, optional fromName may format it.
+    process.env.RESEND_FROM_EMAIL = 'noreply@example.org';
+    assert.equal(resolveResendFrom(), 'noreply@example.org');
+    assert.equal(resolveResendFrom({ fromName: 'GCYC Attendance' }), 'GCYC Attendance <noreply@example.org>');
+
+    process.env.RESEND_FROM_EMAIL = 'GCYC Portal <noreply@example.org>';
 
     let sentPayload: any = null;
     const mockFetch = (async (url: string | URL, init?: RequestInit) => {
@@ -176,13 +184,20 @@ test('Resend mailer supports RESEND_API_KEY, RESEND_FROM_EMAIL override, header 
     assert.equal(mailRes.ok, true);
     assert.equal(mailRes.via, 'resend');
     assert.equal(mailRes.id, 'email_abc');
-    assert.equal(sentPayload.from, 'CEKB Portal <noreply@example.org>');
+    assert.equal(sentPayload.from, 'GCYC Portal <noreply@example.org>');
     assert.equal(sentPayload.subject.includes('\r'), false);
     assert.equal(sentPayload.subject.includes('\n'), false);
 
     const health = await checkResendHealth(mockFetch);
     assert.equal(health.ok, true);
     assert.deepEqual(health.domains, ['example.org (verified)']);
+
+    const verifySrc = fs.readFileSync(path.resolve('supabase/functions/verify-email/index.ts'), 'utf8');
+    assert.equal(verifySrc.includes('lovable.app'), false, 'verify-email must not reference lovable.app');
+    assert.equal(verifySrc.includes("fromName: 'CEKB Group'"), false, 'verify-email must not override RESEND_FROM_EMAIL');
+    assert.match(verifySrc, /replace\(\/\^http:\\\/\\\/\/i,\s*'https:\/\/'\)/);
+    assert.match(verifySrc, /email_verified:\s*true/);
+    assert.match(verifySrc, /https:\/\/www\.gcycattendance\.online/);
   } finally {
     if (prevKey === undefined) delete process.env.RESEND_API_KEY;
     else process.env.RESEND_API_KEY = prevKey;

@@ -158,9 +158,8 @@ Deno.serve(async (req) => {
 
       const result = await sendMail({
         to: r.email.trim(),
-        subject: `Your CEKB attendance code (${String(r.id).replace(/[\r\n]/g, '')})`,
+        subject: `Your attendance code (${String(r.id).replace(/[\r\n]/g, '')})`,
         html: passHtml(r),
-        fromName: 'CEKB Attendance',
       });
 
       if (result.ok) sent++;
