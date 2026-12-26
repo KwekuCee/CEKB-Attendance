@@ -17,7 +17,6 @@ import {
   formatMoolreSmsRecipient,
   getMoolreSenderIdStatus,
   getMoolreSmsBalance,
-  registerMoolreSenderId,
   sendMoolreSms,
 } from '../supabase/functions/_shared/moolre-sms.ts';
 import {
@@ -25,6 +24,11 @@ import {
   resolveResendFrom,
   sendResend,
 } from '../supabase/functions/_shared/mailer.ts';
+import {
+  getMnotifySmsBalance,
+  registerMnotifySenderId,
+  sendMnotifySms,
+} from '../supabase/functions/_shared/mnotify.ts';
 
 test('Moolre client strictly separates X-API-PUBKEY (collections/status) from X-API-KEY (private ops)', () => {
   const pubHeaders = buildMoolreCollectionHeaders({ apiUser: 'cekb_user', publicKey: 'pub_123' });
@@ -147,56 +151,73 @@ test('Moolre SMS API sends X-API-VASKEY, formats 233 recipients, and checks bala
   assert.equal(sid.payload?.summary?.status, 'Approved');
 });
 
-test('Moolre Create Sender ID submits POST /open/sms/query type 3 and removes legacy mNotify fallback', async () => {
-  const calls: Array<{ url: string; headers: Record<string, string>; body: any }> = [];
+test('mNotify BMS SMS gateway registers Sender IDs with spaces, checks balance, and sends quick SMS', async () => {
+  const calls: Array<{ url: string; method: string; body: any }> = [];
   const mockFetch = (async (url: string | URL, init?: RequestInit) => {
+    const parsedUrl = String(url);
     const body = init?.body ? JSON.parse(String(init.body)) : null;
-    calls.push({ url: String(url), headers: (init?.headers || {}) as Record<string, string>, body });
-    if (String(url).endsWith('/open/sms/query')) {
+    calls.push({ url: parsedUrl, method: init?.method || 'GET', body });
+    if (parsedUrl.includes('/senderid/register')) {
       return new Response(
-        JSON.stringify({ status: 1, code: 'ASMQ12', message: 'Sender IDs Created Successfully.' }),
+        JSON.stringify({
+          status: 'success',
+          code: '1000',
+          message: 'Sender ID submitted successfully',
+          summary: { sender_name: 'GCYC MKC', status: 'Pending' },
+        }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
     }
-    return new Response(JSON.stringify({ status: 1, data: [] }), { status: 200 });
+    if (parsedUrl.includes('/balance/sms')) {
+      return new Response(
+        JSON.stringify({ status: 'success', balance: 250, bonus: 10 }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        status: 'success',
+        code: '2000',
+        summary: {
+          _id: 'cmp_001',
+          numbers_sent: ['0241234567'],
+          credit_used: 1,
+          credit_left: 249,
+        },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
   }) as typeof fetch;
 
-  const created = await registerMoolreSenderId('GCYC MKC', {
-    vasKey: 'vas_test_key',
+  const reg = await registerMnotifySenderId(
+    'GCYC MKC',
+    'Weekly service reminders and church attendance notifications.',
+    { apiKey: 'mnotify_test_key', fetchImpl: mockFetch },
+  );
+  assert.equal(reg.ok, true);
+  assert.equal(reg.payload?.provider, 'mnotify');
+  assert.equal(reg.payload?.code, '1000');
+  assert.equal(reg.payload?.summary?.status, 'Pending');
+  assert.match(calls[0].url, /api\.mnotify\.com\/api\/senderid\/register\?key=mnotify_test_key/);
+  assert.deepEqual(calls[0].body, {
+    sender_name: 'GCYC MKC',
+    purpose: 'Weekly service reminders and church attendance notifications.',
+  });
+
+  const bal = await getMnotifySmsBalance({ apiKey: 'mnotify_test_key', fetchImpl: mockFetch });
+  assert.equal(bal.ok, true);
+  assert.equal(bal.payload?.balance, 250);
+  assert.equal(bal.payload?.bonus, 10);
+
+  const sent = await sendMnotifySms(['0241234567'], 'GCYC MKC', 'Service begins at 8am', {
+    apiKey: 'mnotify_test_key',
     fetchImpl: mockFetch,
   });
-  assert.equal(created.ok, true);
-  assert.equal(created.payload?.provider, 'moolre');
-  assert.equal(created.payload?.summary?.status, 'Pending');
-  assert.equal(calls[0].url, 'https://api.moolre.com/open/sms/query');
-  assert.equal(calls[0].headers['X-API-VASKEY'], 'vas_test_key');
-  assert.deepEqual(calls[0].body, {
-    type: 3,
-    senderids: [{ senderid: 'GCYC MKC' }],
-  });
-
-  const denied = await registerMoolreSenderId('GCYC MKC', {
-    vasKey: 'vas_test_key',
-    fetchImpl: (async () =>
-      new Response(
-        JSON.stringify({
-          status: 0,
-          code: 'ASMQ09',
-          message: 'You do not have permission to approve Sender IDs.',
-        }),
-        { status: 400, headers: { 'Content-Type': 'application/json' } },
-      )) as typeof fetch,
-  });
-  assert.equal(denied.ok, false);
-  assert.match(denied.error || '', /permission/i);
-
-  const numericOnly = await registerMoolreSenderId('12345', { vasKey: 'vas_test_key', fetchImpl: mockFetch });
-  assert.equal(numericOnly.ok, false);
-
-  const smsGatewaySrc = fs.readFileSync(path.resolve('supabase/functions/_shared/mnotify.ts'), 'utf8');
-  assert.equal(smsGatewaySrc.includes('api.mnotify.com'), false, 'Legacy api.mnotify.com URL must be removed');
-  assert.equal(smsGatewaySrc.includes('MNOTIFY_API_KEY'), false, 'Legacy MNOTIFY_API_KEY fallback must be removed');
-  assert.match(smsGatewaySrc, /registerMoolreSenderId/);
+  assert.equal(sent.accepted, 1);
+  assert.equal(sent.failed, 0);
+  assert.equal(sent.campaignIds[0], 'cmp_001');
+  assert.equal(sent.creditsUsed, 1);
+  assert.equal(sent.creditsLeft, 249);
 });
 
 test('Resend mailer supports RESEND_API_KEY, preserves RESEND_FROM_EMAIL display name, sanitizes headers, and checks health', async () => {

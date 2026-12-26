@@ -93,7 +93,7 @@ test('Developer can soft-delete a Sender ID request without implying provider de
   assert.match(edgeFunction, /providerDeleted: false/);
   assert.match(edgeFunction, /\.is\('deleted_at', null\)/);
   assert.match(developerPortal, /op: 'deleteSenderId'/);
-  assert.match(developerPortal, /registration in Moolre will remain active/);
+  assert.match(developerPortal, /registration in mNotify BMS will remain active/);
   assert.match(schema, /deleted_at TIMESTAMPTZ/);
   assert.match(migration, /ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ/);
   assert.match(migration, /deleted_at IS NULL/);

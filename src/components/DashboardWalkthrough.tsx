@@ -412,7 +412,7 @@ export function getAllStepsForRole(role: AuthSessionUser['role']): WalkthroughSt
         icon: 'admin_panel_settings',
         view: 'settings',
         description:
-          'Manage the Security Auth Gate, global service programs, Moolre SMS messaging, and audit accountability trails.',
+          'Manage the Security Auth Gate, global service programs, mNotify BMS SMS messaging, and audit accountability trails.',
         tip: 'Congratulations! You have completed the master tour of every feature.',
       },
     ];
@@ -831,7 +831,7 @@ export function getAllStepsForRole(role: AuthSessionUser['role']): WalkthroughSt
       icon: 'tune',
       view: 'settings',
       description:
-        'Easily manage your Branch Profile, appoint ushers for camera check-in stations, setup automated Moolre SMS attendance messages, and audit activity logs.',
+        'Easily manage your Branch Profile, appoint ushers for camera check-in stations, setup automated mNotify BMS SMS attendance messages, and audit activity logs.',
       tip: 'You\'re all set! You can replay this walkthrough anytime using the "Guide Me" button in the bottom corner.',
     },
   ];

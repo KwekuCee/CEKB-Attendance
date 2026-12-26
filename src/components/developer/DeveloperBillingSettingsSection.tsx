@@ -10,10 +10,11 @@ interface CredentialsStatus {
   hasPrivateKey?: boolean;
   hasAccountNumber?: boolean;
   hasWebhookSecret?: boolean;
+  hasMnotifyKey?: boolean;
   hasMoolreSmsKey?: boolean;
   hasResendKey?: boolean;
   hasResendFrom?: boolean;
-  smsProvider?: 'moolre' | 'unconfigured';
+  smsProvider?: 'mnotify' | 'unconfigured';
 }
 
 interface DeveloperBillingSettingsCardProps {
@@ -64,7 +65,7 @@ export const DeveloperBillingSettingsCard: React.FC<DeveloperBillingSettingsCard
     { label: 'Moolre Private Key', envName: 'MOOLRE_PRIVATE_KEY', configured: credentialsStatus?.hasPrivateKey },
     { label: 'Moolre Account #', envName: 'MOOLRE_ACCOUNT_NUMBER', configured: credentialsStatus?.hasAccountNumber },
     { label: 'Moolre Webhook Secret', envName: 'MOOLRE_WEBHOOK_SECRET', configured: credentialsStatus?.hasWebhookSecret },
-    { label: 'Moolre SMS VAS Key', envName: 'MOOLRE_SMS_API_KEY', configured: credentialsStatus?.hasMoolreSmsKey },
+    { label: 'mNotify BMS API Key', envName: 'MNOTIFY_API_KEY', configured: credentialsStatus?.hasMnotifyKey },
     { label: 'Resend Email Key', envName: 'RESEND_API_KEY', configured: credentialsStatus?.hasResendKey },
   ];
 
@@ -270,7 +271,7 @@ export const DeveloperBillingSettingsCard: React.FC<DeveloperBillingSettingsCard
                   {[
                     ['Moolre Collections (Public Key)', testResults.moolreCollections],
                     ['Moolre Account (Private Key)', testResults.moolrePrivate],
-                    ['Moolre SMS (VAS Key)', testResults.moolreSms],
+                    ['mNotify BMS SMS API', testResults.mnotifySms || testResults.moolreSms],
                     ['Resend Email API', testResults.resendEmail],
                     ...(testResults.testEmail ? [['Resend Test Email', testResults.testEmail]] : []),
                   ].map(([title, item]: any) => (

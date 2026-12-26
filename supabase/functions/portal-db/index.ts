@@ -178,11 +178,11 @@ function json(body: unknown, status = 200) {
 async function logMnotifyFailure(operation: string) {
   const { error } = await admin.from('audit_logs').insert({
     actor: 'System',
-    action: `Moolre ${operation} request failed; provider details withheld.`,
+    action: `mNotify BMS ${operation} request failed; provider details withheld.`,
     category: 'Messaging',
     icon: 'warning',
   });
-  if (error) console.error('Could not record Moolre API failure:', error.message);
+  if (error) console.error('Could not record mNotify BMS API failure:', error.message);
 }
 
 const admin = createClient(
@@ -967,7 +967,7 @@ async function dispatchAdminUpdateSms(message: string, session: Session): Promis
   const senderId = typeof config?.senderId === 'string' ? config.senderId.trim() : '';
   if (config?.enabled !== true) return { error: 'SMS sending is disabled by the developer.', sms: null };
   if (!/^[A-Za-z0-9]{1,11}$/.test(senderId)) {
-    return { error: 'Configure an approved Moolre sender ID (1–11 letters or numbers) before sending.', sms: null };
+    return { error: 'Configure an approved mNotify BMS sender ID (1–11 letters or numbers) before sending.', sms: null };
   }
 
   const delivery = await sendMnotifySms(recipients, senderId, cleanMessage);
@@ -991,7 +991,7 @@ async function dispatchAdminUpdateSms(message: string, session: Session): Promis
     error_message: delivery.error,
     metadata: {
       channel: 'sms',
-      provider: 'Moolre',
+      provider: 'mNotify BMS',
       church: church || 'All Churches',
       accepted: delivery.accepted,
       failed: delivery.failed,
@@ -1012,7 +1012,7 @@ async function dispatchAdminUpdateSms(message: string, session: Session): Promis
   });
   if (auditError) console.error('Could not write admin SMS audit log:', auditError.message);
 
-  if (delivery.accepted === 0) return { error: delivery.error || 'Moolre did not accept the SMS.', sms: result };
+  if (delivery.accepted === 0) return { error: delivery.error || 'mNotify BMS did not accept the SMS.', sms: result };
   return {
     error: null,
     sms: {
@@ -1036,7 +1036,7 @@ const RESERVED_SENDER_TERMS = ['bank', 'mtn', 'vodafone', 'telecel', 'airteltigo
 async function getMnotifyManagementConfig() {
   const { data, error } = await admin.from('admin_settings').select('setting_value')
     .eq('setting_key', 'mnotify_management').maybeSingle();
-  if (error) throw new Error('Could not load Moolre management settings.');
+  if (error) throw new Error('Could not load mNotify BMS management settings.');
   const saved = data?.setting_value && typeof data.setting_value === 'object' ? data.setting_value : {};
   return {
     adminPhone: typeof saved.adminPhone === 'string' ? saved.adminPhone : '',
@@ -1059,7 +1059,7 @@ async function saveMnotifyBalance(balance: number) {
     setting_type: 'json',
     is_global: true,
   }, { onConflict: 'setting_key' });
-  if (error) throw new Error('Could not save the latest Moolre balance.');
+  if (error) throw new Error('Could not save the latest mNotify BMS balance.');
 }
 
 function senderNeedsReview(senderName: string) {
@@ -1119,7 +1119,7 @@ async function sendSenderRequestAlert(sender: any, existingAlertId?: string) {
   const prefix = `Your Sender ID request ${sender.sender_name} was received | Purpose: `;
   const suffix = ` | We'll text you once it is approved.`;
   const message = `${prefix}${String(sender.purpose || '').slice(0, Math.max(0, 158 - prefix.length - suffix.length))}${suffix}`.slice(0, 160);
-  let lastError = 'Moolre did not accept the alert.';
+  let lastError = 'mNotify BMS did not accept the alert.';
   for (let attempt = 1; attempt <= 3; attempt++) {
     const result = await sendMnotifySms([normalizedPhone], cfg.alertSenderId, message);
     if (result.accepted > 0) {
@@ -1158,7 +1158,7 @@ async function notifySenderOwner(sender: any, status: 'verified' | 'rejected', r
     .maybeSingle();
   const email = String(profile?.email || sender.user_email || '').trim();
   const name = String(profile?.full_name || sender.user_name || 'there');
-  const instructions = 'Use this approved Sender ID on the Send SMS page. Sender IDs must be at most 11 characters. A single SMS page supports up to 160 GSM-7 characters (70 Unicode characters); longer messages use multiple pages. Do not send spam or content that violates Moolre terms.';
+  const instructions = 'Use this approved Sender ID on the Send SMS page. Sender IDs must be at most 11 characters (letters, numbers, and spaces). A single SMS page supports up to 160 GSM-7 characters (70 Unicode characters); longer messages use multiple pages. Do not send spam or content that violates mNotify terms.';
   const subject = status === 'verified' ? `Sender ID ${sender.sender_name} approved` : `Sender ID ${sender.sender_name} needs changes`;
   const body = status === 'verified'
     ? `<p>Hello ${name.replace(/[&<>"]/g, '')},</p><p>Your Sender ID <strong>${sender.sender_name}</strong> is approved and ready to use.</p><p>${instructions}</p>`
@@ -1168,7 +1168,7 @@ async function notifySenderOwner(sender: any, status: 'verified' | 'rejected', r
     const result = await sendMail({ to: email, subject, html: body });
     emailSent = result.ok;
     await admin.from('email_send_log').insert({
-      template_name: 'moolre_sender_id_status',
+      template_name: 'mnotify_sender_id_status',
       recipient_email: email,
       status: result.ok ? 'sent' : 'failed',
       error_message: result.ok ? null : 'Sender ID status notification email could not be delivered.',
@@ -1182,7 +1182,7 @@ async function notifySenderOwner(sender: any, status: 'verified' | 'rejected', r
   const smsSender = status === 'verified' ? sender.sender_name : cfg.alertSenderId;
   if (phone && /^[A-Za-z0-9 ]{1,11}$/.test(String(smsSender || ''))) {
     const notification = status === 'verified'
-      ? `Your Sender ID ${sender.sender_name} is approved on Moolre and ready to use. Open Settings > Sender IDs & SMS to send messages.`
+      ? `Your Sender ID ${sender.sender_name} is approved on mNotify BMS and ready to use. Open Settings > Sender IDs & SMS to send messages.`
       : `${sender.sender_name} was rejected: ${reason || 'Please check your email and resubmit.'}`;
     let result = await sendMnotifySms([phone], smsSender, notification.slice(0, 480));
     if (!result.accepted && smsSender !== cfg.alertSenderId && cfg.alertSenderId) {
@@ -1231,11 +1231,11 @@ async function refreshSenderStatus(sender: any) {
     return { success: true, status };
   }
   if (status === 'verified' || status === 'rejected') {
-    const updated = await setSenderStatus(sender, status, 'Moolre API', result.payload?.summary?.reason || null);
+    const updated = await setSenderStatus(sender, status, 'mNotify BMS API', result.payload?.summary?.reason || null);
     return { ...updated, status };
   }
   await admin.from('sender_id_requests').update({ status: 'submitted', updated_at: new Date().toISOString() }).eq('id', sender.id);
-  await addSenderStatusHistory(sender.id, 'Moolre API', sender.status, 'submitted');
+  await addSenderStatusHistory(sender.id, 'mNotify BMS API', sender.status, 'submitted');
   return { success: true, status: 'submitted' };
 }
 
@@ -1287,7 +1287,7 @@ async function checkMnotifyLowBalance(balance: number) {
   if (config.lowBalanceAlerted) return;
   const phone = normalizeGhanaPhone(config.adminPhone);
   const sms = phone
-    ? await sendMnotifySms([phone], config.alertSenderId, `Low Moolre SMS balance alert: ${balance} credits remain. Threshold: ${config.lowBalanceThreshold}.`)
+    ? await sendMnotifySms([phone], config.alertSenderId, `Low mNotify BMS balance alert: ${balance} credits remain. Threshold: ${config.lowBalanceThreshold}.`)
     : null;
   await admin.from('admin_alerts').insert({
     channel: 'sms',
@@ -1307,7 +1307,7 @@ async function checkMnotifyLowBalance(balance: number) {
 }
 
 async function refreshCampaignReport(campaign: any) {
-  if (!campaign.provider_campaign_id) return { success: false, error: 'Moolre has not returned a campaign ID.' };
+  if (!campaign.provider_campaign_id) return { success: false, error: 'mNotify BMS has not returned a campaign ID.' };
   const result = await getMnotifyCampaignReport(campaign.provider_campaign_id);
   if (!result.ok) {
     await logMnotifyFailure('campaign delivery report');
@@ -1485,8 +1485,8 @@ async function handleMnotifyUserAction(body: any, session: Session | null, req: 
       submitted_to_mnotify_at: provider.ok ? new Date().toISOString() : null,
       updated_at: new Date().toISOString(),
     }).eq('id', sender.id);
-    if (saveError) console.error('Could not save Moolre sender response:', saveError.message);
-    if (updatedStatus !== 'pending') await addSenderStatusHistory(sender.id, 'Moolre API', 'pending', updatedStatus, provider.error);
+    if (saveError) console.error('Could not save mNotify BMS sender response:', saveError.message);
+    if (updatedStatus !== 'pending') await addSenderStatusHistory(sender.id, 'mNotify BMS API', 'pending', updatedStatus, provider.error);
     const alertPhone = await getOwnerPhone(email);
     const { data: alertRow, error: alertInsertError } = await admin.from('admin_alerts').insert({
       sender_id_request_id: sender.id,
@@ -1512,7 +1512,7 @@ async function handleMnotifyUserAction(body: any, session: Session | null, req: 
       }));
     }
     if (updatedStatus === 'verified' || updatedStatus === 'rejected') {
-      await setSenderStatus({ ...sender, status: 'submitted' }, updatedStatus, 'Moolre API', provider.payload?.summary?.reason || null);
+      await setSenderStatus({ ...sender, status: 'submitted' }, updatedStatus, 'mNotify BMS API', provider.payload?.summary?.reason || null);
     }
     return json({
       success: true,
@@ -1524,9 +1524,9 @@ async function handleMnotifyUserAction(body: any, session: Session | null, req: 
         submission_error: provider.error,
       },
       providerAccepted: provider.ok,
-      providerCode: provider.payload?.code || null,
+      providerCode: provider.payload?.code != null ? String(provider.payload.code) : null,
       providerMessage: provider.payload?.message || provider.error || null,
-      providerRequestId: provider.payload?.requestId || provider.payload?.raw?.meta?.requestid || null,
+      providerRequestId: provider.payload?.summary?._id ? String(provider.payload.summary._id) : null,
       alertStatus,
       alertError,
     });
@@ -1568,7 +1568,7 @@ async function handleMnotifyUserAction(body: any, session: Session | null, req: 
     }
     const failureMessage = providerErrors.values().next().value as string | undefined;
     const errorMessage = failed
-      ? `${failed} code message(s) were not accepted.${failureMessage ? ` Moolre: ${failureMessage}` : ''}`
+      ? `${failed} code message(s) were not accepted.${failureMessage ? ` mNotify BMS: ${failureMessage}` : ''}`
       : null;
     await admin.from('email_send_log').insert({
       template_name: `${kind}_code_sms`, recipient_email: 'campaign', channel: 'sms',
@@ -1584,7 +1584,7 @@ async function handleMnotifyUserAction(body: any, session: Session | null, req: 
       accepted,
       failed,
       creditsUsed: credits,
-      error: errorMessage ? { message: errorMessage } : accepted ? null : { message: 'Moolre did not accept the code messages.' },
+      error: errorMessage ? { message: errorMessage } : accepted ? null : { message: 'mNotify BMS did not accept the code messages.' },
     });
   }
 
@@ -1636,13 +1636,13 @@ async function handleMnotifyUserAction(body: any, session: Session | null, req: 
     const balance = Number(balanceResult.payload?.balance) + Number(balanceResult.payload?.bonus || 0);
     if (!balanceResult.ok || !Number.isFinite(balance)) {
       await logMnotifyFailure('SMS balance');
-      return json({ error: { message: 'Could not verify Moolre credit balance; the SMS was not sent.' } }, 503);
+      return json({ error: { message: 'Could not verify mNotify BMS credit balance; the SMS was not sent.' } }, 503);
     }
     await saveMnotifyBalance(balance);
     await checkMnotifyLowBalance(balance);
-    if (balance <= 0) return json({ error: { message: 'Your Moolre account has no SMS credits available.' } }, 402);
+    if (balance <= 0) return json({ error: { message: 'Your mNotify BMS account has no SMS credits available.' } }, 402);
     if (balance < estimate.estimatedCost) {
-      return json({ error: { message: 'Moolre balance is too low for this estimated send.' }, estimate }, 402);
+      return json({ error: { message: 'mNotify BMS balance is too low for this estimated send.' }, estimate }, 402);
     }
 
     const { data: prior } = await admin.from('sms_campaigns').select('id, status, provider_campaign_id')
@@ -1675,7 +1675,7 @@ async function handleMnotifyUserAction(body: any, session: Session | null, req: 
     if (failedRecipients.length) {
       await admin.from('sms_recipients').update({
         status: 'failed',
-        failure_reason: sent.error || 'Moolre did not accept this recipient.',
+        failure_reason: sent.error || 'mNotify BMS did not accept this recipient.',
         updated_at: new Date().toISOString(),
       }).eq('campaign_id', campaign.id).in('recipient_phone', failedRecipients);
     }
@@ -1693,7 +1693,7 @@ async function handleMnotifyUserAction(body: any, session: Session | null, req: 
       status: sendStatus === 'failed' ? 'failed' : 'sent',
       error_message: sent.error,
       metadata: {
-        channel: 'sms', provider: 'Moolre', campaign_id: campaignId,
+        channel: 'sms', provider: 'mNotify BMS', campaign_id: campaignId,
         sender_id: sender.sender_name, recipient_count: recipients.length,
         accepted: sent.accepted, failed: sent.failed, estimated_cost: estimate.estimatedCost,
         actual_credits: sent.creditsUsed,
@@ -2371,7 +2371,7 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
     if (senderId && !/^[A-Za-z0-9]{1,11}$/.test(senderId)) {
       return json({ error: 'Sender ID must contain 1–11 letters or numbers only.' }, 400);
     }
-    const safeConfig = { provider: 'Moolre', senderId, enabled: config.enabled === true };
+    const safeConfig = { provider: 'mNotify BMS', senderId, enabled: config.enabled === true };
     const { error: saveError } = await admin.from('admin_settings').upsert({
       setting_key: 'sms_config',
       setting_value: safeConfig,
@@ -2379,7 +2379,7 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
       setting_type: 'json'
     }, { onConflict: 'setting_key' });
     if (saveError) return json({ error: 'Could not save the SMS configuration.' }, 500);
-    await log(`Updated SMS Gateway configuration (${senderId ? 'Moolre sender ID set' : 'sender ID cleared'})`, 'Settings');
+    await log(`Updated SMS Gateway configuration (${senderId ? 'mNotify BMS sender ID set' : 'sender ID cleared'})`, 'Settings');
     return json({ success: true, config: safeConfig });
   }
 
@@ -2408,8 +2408,8 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
     const { error } = await admin.from('admin_settings').upsert({
       setting_key: 'mnotify_management', setting_value: config, setting_type: 'json', is_global: true,
     }, { onConflict: 'setting_key' });
-    if (error) return json({ error: { message: 'Could not save Moolre settings.' } }, 500);
-    await log('Updated Moolre management settings', 'Settings');
+    if (error) return json({ error: { message: 'Could not save mNotify BMS settings.' } }, 500);
+    await log('Updated mNotify BMS management settings', 'Settings');
     return json({ success: true, config });
   }
 
@@ -2488,7 +2488,7 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
       return json({ success: false, error: { message: 'Could not delete this Sender ID.' } }, 500);
     }
 
-    const { error: auditError } = await log(`Permanently deleted Sender ID "${sender.sender_name}" and its campaigns and alerts from the portal. The Moolre registration was not changed.`, 'Messaging');
+    const { error: auditError } = await log(`Permanently deleted Sender ID "${sender.sender_name}" and its campaigns and alerts from the portal. The mNotify BMS registration was not changed.`, 'Messaging');
     if (auditError) console.error('Could not write Sender ID removal audit log:', auditError.message);
     return json({ success: true, deletedSenderId: sender.sender_name, providerDeleted: false });
   }
@@ -2522,7 +2522,7 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
     if (error) return json({ error: { message: 'Could not save retry result.' } }, 500);
     await addSenderStatusHistory(sender.id, session.user_email || 'Developer', sender.status, status, result.error);
     if (status === 'verified' || status === 'rejected') {
-      const notified = await setSenderStatus({ ...sender, status: 'submitted', notification_sent_at: null }, status, 'Moolre API', result.payload?.summary?.reason || null);
+      const notified = await setSenderStatus({ ...sender, status: 'submitted', notification_sent_at: null }, status, 'mNotify BMS API', result.payload?.summary?.reason || null);
       if (!notified.success) console.error('Could not notify user about sender-ID status:', notified.error);
     }
     return json({ success: result.ok, status, error: result.error });
@@ -2743,6 +2743,7 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
     const hasPrivateKey = Boolean(moolreCfg.privateKey);
     const hasAccountNumber = Boolean(moolreCfg.accountNumber);
     const hasWebhookSecret = Boolean(moolreCfg.webhookSecret);
+    const hasMnotifyKey = Boolean(Deno.env.get('MNOTIFY_API_KEY')?.trim());
     const hasMoolreSmsKey = Boolean(moolreCfg.smsApiKey);
     const hasResendKey = Boolean(Deno.env.get('RESEND_API_KEY')?.trim());
     const hasResendFrom = Boolean(Deno.env.get('RESEND_FROM_EMAIL')?.trim());
@@ -2758,6 +2759,7 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
         hasPrivateKey,
         hasAccountNumber,
         hasWebhookSecret,
+        hasMnotifyKey,
         hasMoolreSmsKey,
         hasResendKey,
         hasResendFrom,
@@ -2773,9 +2775,9 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
     const moolreCfg = getMoolreConfig();
     const testEmail = typeof body.testEmail === 'string' ? body.testEmail.trim() : '';
 
-    const [moolrePrivate, moolreSms, resendHealth] = await Promise.all([
+    const [moolrePrivate, mnotifySms, resendHealth] = await Promise.all([
       checkMoolrePrivateAccountStatus(moolreCfg),
-      getMoolreSmsBalance(),
+      getMnotifySmsBalance(),
       checkResendHealth(),
     ]);
 
@@ -2798,7 +2800,7 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
       }
     }
 
-    await log('Tested Moolre Payments, Moolre SMS, and Resend Email integrations', 'Settings');
+    await log('Tested Moolre Payments, mNotify BMS SMS, and Resend Email integrations', 'Settings');
     return json({
       success: true,
       results: {
@@ -2814,12 +2816,12 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
           balance: moolrePrivate.balance ?? null,
           message: moolrePrivate.message,
         },
-        moolreSms: {
-          ok: moolreSms.ok,
-          balance: moolreSms.ok ? (moolreSms.payload?.balance ?? null) : null,
-          message: moolreSms.ok
-            ? `Connected to Moolre SMS (Balance: ${moolreSms.payload?.balance ?? 0}).`
-            : moolreSms.error || 'MOOLRE_SMS_API_KEY not configured.',
+        mnotifySms: {
+          ok: mnotifySms.ok,
+          balance: mnotifySms.ok ? (Number(mnotifySms.payload?.balance || 0) + Number(mnotifySms.payload?.bonus || 0)) : null,
+          message: mnotifySms.ok
+            ? `Connected to mNotify BMS (Balance: ${Number(mnotifySms.payload?.balance || 0) + Number(mnotifySms.payload?.bonus || 0)} credits).`
+            : mnotifySms.error || 'MNOTIFY_API_KEY not configured.',
         },
         resendEmail: {
           ok: resendHealth.ok,
