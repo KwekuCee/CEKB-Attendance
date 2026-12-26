@@ -1078,9 +1078,13 @@ export async function authenticateUserWithDatabase(
   }, null);
 
   if (!response?.success || !response.user) {
+    const errMsg =
+      typeof response?.error === 'string'
+        ? response.error
+        : response?.error?.message || 'Incorrect email or password. Please check your details and try again.';
     return {
       success: false,
-      error: response?.error || 'Incorrect email or password. Please check your details and try again.',
+      error: errMsg,
       otpEmail: response?.email,
     };
   }

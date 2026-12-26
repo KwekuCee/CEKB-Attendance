@@ -10,9 +10,21 @@ import {
 
 const URL = getSupabaseFunctionUrl('portal-db');
 const KEY = SUPABASE_DEFAULT_ANON_KEY;
-const ALLOW_LOCAL_FALLBACK =
-  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_ENABLE_LOCAL_PORTAL !== 'false') &&
-  (typeof process !== 'undefined' && process.env?.VITE_ENABLE_LOCAL_PORTAL !== 'false');
+function isLocalPortalFallbackEnabled(): boolean {
+  const viteFlag =
+    typeof import.meta !== 'undefined' && (import.meta as any).env
+      ? (import.meta as any).env.VITE_ENABLE_LOCAL_PORTAL
+      : undefined;
+  if (viteFlag === 'false') return false;
+  const nodeFlag =
+    typeof process !== 'undefined' && process.env
+      ? process.env.VITE_ENABLE_LOCAL_PORTAL
+      : undefined;
+  if (nodeFlag === 'false') return false;
+  return true;
+}
+
+const ALLOW_LOCAL_FALLBACK = isLocalPortalFallbackEnabled();
 
 function withActionablePortalError(data: any, action: unknown) {
   if (action === 'mnotifyUser' && data?.error?.message === 'Unknown request.') {
