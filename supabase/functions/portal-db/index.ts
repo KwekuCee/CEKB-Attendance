@@ -1426,7 +1426,7 @@ async function handleMnotifyUserAction(body: any, session: Session | null, req: 
   const op = String(body?.op || '');
   if (op === 'dashboard') {
     const [{ data: senderIds, error: senderError }, { data: campaigns, error: campaignError }, cfg] = await Promise.all([
-      admin.from('sender_id_requests').select('id, sender_name, purpose, status, submission_status, submission_error, rejection_reason, review_required, created_at, submitted_to_mnotify_at')
+      admin.from('sender_id_requests').select('id, sender_name, purpose, status, submission_status, submission_response, submission_error, rejection_reason, review_required, created_at, submitted_to_mnotify_at')
         .ilike('user_email', email).is('deleted_at', null).order('created_at', { ascending: false }).limit(50),
       admin.from('sms_campaigns').select('id, sender_name, message, recipient_count, pages_per_message, total_pages, unit_rate, estimated_cost, actual_credits, status, created_at, provider_campaign_id')
         .ilike('user_email', email).order('created_at', { ascending: false }).limit(30),
@@ -1516,8 +1516,17 @@ async function handleMnotifyUserAction(body: any, session: Session | null, req: 
     }
     return json({
       success: true,
-      senderId: { ...sender, status: updatedStatus, submission_status: provider.ok ? 'submitted' : 'failed', submission_error: provider.error },
+      senderId: {
+        ...sender,
+        status: updatedStatus,
+        submission_status: provider.ok ? 'submitted' : 'failed',
+        submission_response: provider.payload,
+        submission_error: provider.error,
+      },
       providerAccepted: provider.ok,
+      providerCode: provider.payload?.code || null,
+      providerMessage: provider.payload?.message || provider.error || null,
+      providerRequestId: provider.payload?.requestId || provider.payload?.raw?.meta?.requestid || null,
       alertStatus,
       alertError,
     });

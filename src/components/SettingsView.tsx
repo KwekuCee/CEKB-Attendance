@@ -1610,9 +1610,17 @@ function SenderSmsWorkspace() {
       if (!result?.success) {
         setError(result?.error?.message || 'Could not submit the Sender ID request.');
       } else {
-        setNotice(result.providerAccepted
-          ? `Sender ID submitted to Moolre. Admin alert: ${result.alertStatus}.`
-          : `Your request was saved, but Moolre submission failed. ${result.senderId?.submission_error || ''} Admin alert: ${result.alertStatus}.`);
+        const providerDetail = [result.providerCode, result.providerMessage].filter(Boolean).join(': ');
+        const reqRef = result.providerRequestId ? ` [Ref: ${result.providerRequestId}]` : '';
+        if (result.providerAccepted && !providerDetail) {
+          setError(
+            'Your request was saved in the database, but the deployed portal-db Edge Function did not return a Moolre API confirmation. Redeploy portal-db to Supabase (`supabase.exe functions deploy portal-db --no-verify-jwt`), then click Edit & resubmit.',
+          );
+        } else {
+          setNotice(result.providerAccepted
+            ? `Sender ID submitted to Moolre (${providerDetail}${reqRef}). Admin alert: ${result.alertStatus}.`
+            : `Your request was saved, but Moolre submission failed. ${result.senderId?.submission_error || providerDetail || ''} Admin alert: ${result.alertStatus}.`);
+        }
         setEditingId('');
         setSenderName('');
         setPurpose('');
@@ -1761,7 +1769,12 @@ function SenderSmsWorkspace() {
                 <strong>{sender.sender_name}</strong>
                 <p className="text-xs text-muted-foreground">{sender.purpose}</p>
                 <p className="text-xs text-muted-foreground">
-                  Status: {sender.status}{sender.submission_error ? ` · ${sender.submission_error}` : ''}{sender.rejection_reason ? ` · ${sender.rejection_reason}` : ''}
+                  Status: {sender.status}
+                  {sender.submission_response?.code ? ` · Moolre: ${sender.submission_response.code}` : ''}
+                  {sender.submission_response?.message ? ` (${sender.submission_response.message})` : ''}
+                  {sender.submission_response?.requestId ? ` · Ref: ${sender.submission_response.requestId}` : ''}
+                  {sender.submission_error ? ` · ${sender.submission_error}` : ''}
+                  {sender.rejection_reason ? ` · ${sender.rejection_reason}` : ''}
                 </p>
               </div>
               <div className="flex gap-2">

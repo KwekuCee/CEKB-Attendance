@@ -343,12 +343,14 @@ export async function registerMoolreSenderId(
     const message = typeof payload?.message === 'string' ? payload.message.trim().slice(0, 240) : '';
 
     if (response.ok && (Number(payload?.status) === 1 || code === 'ASMQ12')) {
+      const requestId = typeof payload?.meta?.requestid === 'string' ? payload.meta.requestid : null;
       return {
         ok: true,
         payload: {
           status: 'success',
           provider: 'moolre',
           code: code || null,
+          requestId,
           message: message || 'Sender ID submitted to Moolre.',
           summary: {
             sender_name: cleanSender,
