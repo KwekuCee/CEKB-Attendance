@@ -3,8 +3,11 @@ import { safeEqual } from './helpers.ts';
 
 type JsonResponder = (body: unknown, status?: number) => Response;
 
+const DEFAULT_GROUP_PASTOR_CODE = 'GP27';
+const DEFAULT_REGISTRATION_AUTH_CODE = 'GCYC27';
+
 export async function handleCheckGroupCode(json: JsonResponder, body: any) {
-  const code = Deno.env.get('GROUP_PASTOR_CODE') || '';
+  const code = (Deno.env.get('GROUP_PASTOR_CODE') || DEFAULT_GROUP_PASTOR_CODE).trim();
   return json({ valid: safeEqual(String(body?.code || '').trim().toUpperCase(), code.toUpperCase()) });
 }
 
@@ -12,7 +15,7 @@ export async function handleVerifyRegistrationCode(admin: any, json: JsonRespond
   const entered = String(body?.code || '').trim().toUpperCase();
   if (!entered) return json({ valid: false, scope: null });
 
-  const groupCode = (Deno.env.get('GROUP_PASTOR_CODE') || '').trim().toUpperCase();
+  const groupCode = (Deno.env.get('GROUP_PASTOR_CODE') || DEFAULT_GROUP_PASTOR_CODE).trim().toUpperCase();
   if (groupCode && safeEqual(entered, groupCode)) {
     return json({ valid: true, scope: 'group' });
   }
@@ -31,7 +34,7 @@ export async function handleVerifyRegistrationCode(admin: any, json: JsonRespond
       ? (rawSetting as any).code.trim().toUpperCase()
       : '');
   const envCode = (Deno.env.get('REGISTRATION_AUTH_CODE') || '').trim().toUpperCase();
-  const expected = dbCode || envCode || 'YOM26';
+  const expected = dbCode || envCode || DEFAULT_REGISTRATION_AUTH_CODE;
 
   if (safeEqual(entered, expected)) {
     return json({ valid: true, scope: 'registration' });
@@ -40,7 +43,7 @@ export async function handleVerifyRegistrationCode(admin: any, json: JsonRespond
 }
 
 export async function handleClaimGroupPastor(admin: any, json: JsonResponder, body: any) {
-  const code = Deno.env.get('GROUP_PASTOR_CODE') || '';
+  const code = (Deno.env.get('GROUP_PASTOR_CODE') || DEFAULT_GROUP_PASTOR_CODE).trim();
   if (!safeEqual(String(body?.code || '').trim().toUpperCase(), code.toUpperCase())) {
     return json({ success: false, error: 'Invalid group pastor code.' }, 403);
   }

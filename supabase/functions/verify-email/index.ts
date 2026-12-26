@@ -25,7 +25,7 @@ function json(body: unknown, status = 200) {
 }
 
 const DEFAULT_APP_URL = 'https://gcycattendance.online';
-const ALLOWED_APP_URLS = ['https://gcycattendance.online', 'https://www.gcycattendance.online', 'https://happy-import-zone.lovable.app', 'https://id-preview--c690eefd-d2ed-4980-ab5f-c93210c0aea8.lovable.app'];
+const ALLOWED_APP_URLS = ['https://gcycattendance.online', 'https://www.gcycattendance.online'];
 const safeAppUrl = (v?: string) => { const u = (v || '').replace(/\/$/, ''); return ALLOWED_APP_URLS.includes(u) ? u : DEFAULT_APP_URL; };
 const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 

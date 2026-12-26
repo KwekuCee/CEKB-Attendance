@@ -76,10 +76,10 @@ Deno.serve(async (req) => {
         expires_at: expiresAt,
       });
 
-      // Only our own sites may receive reset links.
-      const ALLOWED = ['https://gcycattendance.online', 'https://www.gcycattendance.online', 'https://happy-import-zone.lovable.app'];
+      // Only our production domain may receive reset links.
+      const ALLOWED = ['https://gcycattendance.online', 'https://www.gcycattendance.online'];
       const requested = String(body?.origin || '').replace(/\/$/, '');
-      const origin = ALLOWED.includes(requested) || /^https:\/\/[a-z0-9-]+\.lovable\.app$/.test(requested) && requested.includes('c690eefd') ? requested : ALLOWED[0];
+      const origin = ALLOWED.includes(requested) ? requested : ALLOWED[0];
       const link = `${origin}/?reset_token=${token}`;
 
       const sendResult = await sendGmail({

@@ -112,16 +112,24 @@ test('Phase 1: church-scoped member matching normalizes Ghana phones and blocks 
   assert.equal(familyMember, undefined);
 });
 
-test('Phase 1: verifyRegistrationCode validates group and registration codes server-side with zero hardcoded YOM26 in UI components', async () => {
+test('Phase 1: verifyRegistrationCode validates GP27 group and GCYC27 registration codes server-side with zero hardcoded codes in UI components', async () => {
   seedPhase1Store();
 
-  assert.deepEqual(await runLocalPortal({ action: 'verifyRegistrationCode', code: 'GROUP26' }), {
+  assert.deepEqual(await runLocalPortal({ action: 'verifyRegistrationCode', code: 'GP27' }), {
     valid: true,
     scope: 'group',
   });
-  assert.deepEqual(await runLocalPortal({ action: 'verifyRegistrationCode', code: 'YOM26' }), {
+  assert.deepEqual(await runLocalPortal({ action: 'verifyRegistrationCode', code: 'GCYC27' }), {
     valid: true,
     scope: 'registration',
+  });
+  assert.deepEqual(await runLocalPortal({ action: 'verifyRegistrationCode', code: 'GROUP26' }), {
+    valid: false,
+    scope: null,
+  });
+  assert.deepEqual(await runLocalPortal({ action: 'verifyRegistrationCode', code: 'YOM26' }), {
+    valid: false,
+    scope: null,
   });
   assert.deepEqual(await runLocalPortal({ action: 'verifyRegistrationCode', code: 'WRONG' }), {
     valid: false,
@@ -133,6 +141,8 @@ test('Phase 1: verifyRegistrationCode validates group and registration codes ser
     if (!file.endsWith('.tsx') && !file.endsWith('.ts')) continue;
     const content = fs.readFileSync(path.join(componentsDir, file), 'utf8');
     assert.equal(content.includes('YOM26'), false, `Hardcoded YOM26 found in src/components/${file}`);
+    assert.equal(content.includes('GCYC27'), false, `Hardcoded GCYC27 found in src/components/${file}`);
+    assert.equal(content.includes('GP27'), false, `Hardcoded GP27 found in src/components/${file}`);
   }
 });
 

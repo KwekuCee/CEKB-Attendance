@@ -44,7 +44,7 @@ Deno.serve(async (req) => {
     return json({ success: false, error: 'This usher belongs to another branch.' }, 403);
   }
 
-  const ALLOWED_ORIGINS = ['https://gcycattendance.online', 'https://www.gcycattendance.online', 'https://happy-import-zone.lovable.app', 'https://id-preview--c690eefd-d2ed-4980-ab5f-c93210c0aea8.lovable.app'];
+  const ALLOWED_ORIGINS = ['https://gcycattendance.online', 'https://www.gcycattendance.online'];
   const reqOrigin = String(body?.origin || '').replace(/\/$/, '');
   const origin = ALLOWED_ORIGINS.includes(reqOrigin) ? reqOrigin : 'https://gcycattendance.online';
   const name = esc(usher.full_name || 'there');

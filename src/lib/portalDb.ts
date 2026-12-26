@@ -170,20 +170,20 @@ export async function runLocalPortal(payload: Record<string, any>, explicitToken
 
   if (action === 'checkGroupCode') {
     const code = String(payload.code || '').trim().toUpperCase();
-    return { valid: code === 'GROUP26' || code === 'CEKB-GROUP' };
+    return { valid: code === 'GP27' };
   }
 
   if (action === 'verifyRegistrationCode') {
     const code = String(payload.code || '').trim().toUpperCase();
     if (!code) return { valid: false, scope: null };
-    if (code === 'GROUP26' || code === 'CEKB-GROUP') {
+    if (code === 'GP27') {
       return { valid: true, scope: 'group' };
     }
     const storedCode = getSetting('security_code') || getSetting('securityCode');
     const expected = String(
       typeof storedCode === 'string'
         ? storedCode
-        : (storedCode && typeof storedCode === 'object' ? (storedCode as any).code : '') || 'YOM26',
+        : (storedCode && typeof storedCode === 'object' ? (storedCode as any).code : '') || 'GCYC27',
     ).trim().toUpperCase();
     return { valid: code === expected, scope: code === expected ? 'registration' : null };
   }
@@ -332,7 +332,7 @@ export async function runLocalPortal(payload: Record<string, any>, explicitToken
 
   if (action === 'claimGroupPastor') {
     const code = String(payload.code || '').trim().toUpperCase();
-    if (code !== 'GROUP26' && code !== 'CEKB-GROUP') {
+    if (code !== 'GP27') {
       return { success: false, error: 'Invalid group pastor code.' };
     }
     const email = String(payload.email || '').trim().toLowerCase();

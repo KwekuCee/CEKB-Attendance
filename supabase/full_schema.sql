@@ -1780,3 +1780,8 @@ ON CONFLICT (setting_key) DO NOTHING;
 INSERT INTO public.admin_settings (setting_key, setting_value, setting_type, is_global)
 VALUES ('branch_goals', '{}'::jsonb, 'json', TRUE)
 ON CONFLICT (setting_key) DO NOTHING;
+
+-- 13.9 Default Registration Authentication Code Seed
+INSERT INTO public.admin_settings (setting_key, setting_value, setting_type, is_global)
+VALUES ('security_code', '"GCYC27"'::jsonb, 'string', TRUE)
+ON CONFLICT (setting_key) DO NOTHING;

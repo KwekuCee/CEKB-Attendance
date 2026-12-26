@@ -58,7 +58,7 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
 
     // 1. Add database churches that are NOT Suspended and NOT marked as group
     (churches || []).forEach(c => {
-      if (c && c.name && c.status !== 'Suspended' && !c.isGroup && c.createdWithAuthCode !== 'GROUP26' && c.createdWithAuthCode !== 'CEKB-GROUP') {
+      if (c && c.name && c.status !== 'Suspended' && !c.isGroup) {
         map.set(c.name.toLowerCase(), c);
       }
     });
