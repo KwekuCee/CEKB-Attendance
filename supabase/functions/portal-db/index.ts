@@ -10,7 +10,6 @@ import {
   sendMnotifySms,
 } from '../_shared/mnotify.ts';
 import { getMoolreConfig, checkMoolrePrivateAccountStatus } from '../_shared/moolre-client.ts';
-import { getMoolreSmsBalance } from '../_shared/moolre-sms.ts';
 import { summarizeDeveloperAccounts } from '../_shared/developer-analytics.ts';
 import { getPlatformConfig, type PlatformConfig } from '../_shared/platform.ts';
 import { estimateSmsCost } from '../_shared/smsPricing.ts';

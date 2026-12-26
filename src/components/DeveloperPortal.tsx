@@ -2629,7 +2629,7 @@ function SmsHub({ a, act, sendAdminSms, mnotifyData, refreshMnotify }: any) {
               empty="No Sender ID requests have been submitted."
               rows={(mnotifyData?.senderIds || []).map((item: any) => [
                 <span><strong>{item.sender_name}</strong>{item.review_required && <Badge variant="warning">Review flagged</Badge>}</span>,
-                <div className="max-w-xs whitespace-normal">{item.purpose}{item.submission_response && <details className="mt-1"><summary className="cursor-pointer text-xs">mNotify response</summary><pre className="mt-1 max-w-sm overflow-auto whitespace-pre-wrap text-[10px]">{JSON.stringify(item.submission_response, null, 2)}</pre></details>}</div>,
+                <div className="max-w-xs whitespace-normal">{item.purpose}{item.submission_response && <details className="mt-1"><summary className="cursor-pointer text-xs">{item.submission_response?.provider === 'moolre' ? 'Old Moolre response (redeploy portal-db & click Check mNotify)' : 'mNotify BMS response'}</summary><pre className="mt-1 max-w-sm overflow-auto whitespace-pre-wrap text-[10px]">{JSON.stringify(item.submission_response, null, 2)}</pre></details>}</div>,
                 <Badge ok={item.status === 'verified'}>{item.status}</Badge>,
                 when(item.submitted_to_mnotify_at || item.created_at),
                 <div className="flex flex-wrap gap-1">
