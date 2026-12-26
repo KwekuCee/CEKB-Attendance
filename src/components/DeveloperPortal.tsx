@@ -2622,18 +2622,27 @@ function SmsHub({ a, act, sendAdminSms, mnotifyData, refreshMnotify }: any) {
           <div>
             <h3 className="font-semibold mb-2">Sender IDs</h3>
             <p className="mb-2 text-xs text-muted-foreground">
-              Delete removes a request from this portal and hides it from users. It does not cancel the Sender ID registration in mNotify BMS.
+              New Sender IDs submit directly to{' '}
+              <a
+                href="https://app.bms.africa/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline hover:text-foreground"
+              >
+                app.bms.africa
+              </a>{' '}
+              for approval. Delete removes a request from this portal and hides it from users; it does not cancel the Sender ID in mNotify BMS.
             </p>
             <Table
               head={['Sender ID', 'Purpose', 'Status', 'Submitted', 'Actions']}
               empty="No Sender ID requests have been submitted."
               rows={(mnotifyData?.senderIds || []).map((item: any) => [
                 <span><strong>{item.sender_name}</strong>{item.review_required && <Badge variant="warning">Review flagged</Badge>}</span>,
-                <div className="max-w-xs whitespace-normal">{item.purpose}{item.submission_response && <details className="mt-1"><summary className="cursor-pointer text-xs">{item.submission_response?.provider === 'moolre' ? 'Old Moolre response (redeploy portal-db & click Check mNotify)' : 'mNotify BMS response'}</summary><pre className="mt-1 max-w-sm overflow-auto whitespace-pre-wrap text-[10px]">{JSON.stringify(item.submission_response, null, 2)}</pre></details>}</div>,
+                <div className="max-w-xs whitespace-normal">{item.purpose}{item.submission_response && <details className="mt-1"><summary className="cursor-pointer text-xs">mNotify BMS response</summary><pre className="mt-1 max-w-sm overflow-auto whitespace-pre-wrap text-[10px]">{JSON.stringify(item.submission_response, null, 2)}</pre></details>}</div>,
                 <Badge ok={item.status === 'verified'}>{item.status}</Badge>,
                 when(item.submitted_to_mnotify_at || item.created_at),
                 <div className="flex flex-wrap gap-1">
-                  {item.submission_status === 'failed' && <Button variant="secondary" className="px-2 py-1 text-xs" onClick={() => void act({ op: 'retrySenderId', id: item.id }, 'Sender ID registration retried')}>Retry submit</Button>}
+                  {item.submission_status === 'failed' && <Button variant="secondary" className="px-2 py-1 text-xs" onClick={() => void act({ op: 'retrySenderId', id: item.id }, 'Sender ID submitted to mNotify BMS')}>Retry submit</Button>}
                   {['submitted', 'pending'].includes(item.status) && <Button variant="secondary" className="px-2 py-1 text-xs" onClick={() => void act({ op: 'refreshSenderId', id: item.id }, 'Sender ID status refreshed')}>Check mNotify</Button>}
                   {item.status !== 'verified' && <Button variant="primary" className="px-2 py-1 text-xs" onClick={() => void act({ op: 'reviewSenderId', id: item.id, status: 'verified' }, 'Sender ID marked verified')}>Mark verified</Button>}
                   {!['rejected', 'verified'].includes(item.status) && <Button variant="secondary" className="px-2 py-1 text-xs" onClick={() => setRejectSenderTarget(item)}>Reject</Button>}

@@ -1120,7 +1120,7 @@ INSERT INTO public.admin_settings (setting_key, setting_value, setting_type, is_
 
 INSERT INTO public.admin_settings (setting_key, setting_value, setting_type, is_global) VALUES (
     'sms_config',
-    '{"provider":"Moolre","senderId":"CE KORLE BU","apiKey":"","apiSecret":"","enabled":false,"autoSendRegistration":false,"autoSendCheckin":false,"defaultCountryCode":"+233","lowCreditThreshold":50}'::jsonb,
+    '{"provider":"mNotify BMS","senderId":"CE KORLE BU","apiKey":"","apiSecret":"","enabled":false,"autoSendRegistration":false,"autoSendCheckin":false,"defaultCountryCode":"+233","lowCreditThreshold":50}'::jsonb,
     'json', TRUE
 ) ON CONFLICT (setting_key) DO NOTHING;
 ` + MNOTIFY_MANAGEMENT_SCHEMA_SQL + MOOLRE_BILLING_SCHEMA_SQL + `
@@ -1248,7 +1248,7 @@ CREATE INDEX IF NOT EXISTS idx_email_send_log_channel ON public.email_send_log(c
 INSERT INTO public.admin_settings (setting_key, setting_value, setting_type, is_global)
 VALUES (
     'sms_config',
-    '{"provider":"Moolre","senderId":"CE KORLE BU","apiKey":"","apiSecret":"","enabled":false,"autoSendRegistration":false,"autoSendCheckin":false,"defaultCountryCode":"+233","lowCreditThreshold":50}'::jsonb,
+    '{"provider":"mNotify BMS","senderId":"CE KORLE BU","apiKey":"","apiSecret":"","enabled":false,"autoSendRegistration":false,"autoSendCheckin":false,"defaultCountryCode":"+233","lowCreditThreshold":50}'::jsonb,
     'json',
     true
 )

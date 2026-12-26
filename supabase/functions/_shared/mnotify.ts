@@ -134,6 +134,35 @@ async function requestMnotify(
   }
 }
 
+export function extractMnotifySenderStatus(
+  payload: Record<string, any> | null,
+): 'submitted' | 'verified' | 'rejected' | null {
+  const summaryItem = Array.isArray(payload?.summary) ? payload.summary[0] : payload?.summary;
+  const raw = String(
+    summaryItem?.status ||
+      summaryItem?.['sender status'] ||
+      summaryItem?.sender_status ||
+      payload?.data?.status ||
+      '',
+  ).toLowerCase();
+  if (!raw) return null;
+  if (
+    raw.includes('reject') ||
+    raw.includes('declin') ||
+    /\b(?:not\s+|un|dis)(?:approv|verif)/.test(raw) ||
+    /\binactive\b/.test(raw)
+  ) {
+    return 'rejected';
+  }
+  if (raw.includes('approv') || raw.includes('verif') || /\bactive\b/.test(raw)) {
+    return 'verified';
+  }
+  if (raw.includes('pending') || raw.includes('submit') || raw.includes('review')) {
+    return 'submitted';
+  }
+  return null;
+}
+
 export async function registerMnotifySenderId(
   senderName: string,
   purpose: string,
@@ -149,21 +178,11 @@ export async function registerMnotifySenderId(
   }
 
   // First check whether this Sender ID already exists in the mNotify BMS account
-  // (e.g. already Approved or Pending review in the mNotify BMS dashboard).
+  // (https://app.bms.africa/ — e.g. already Approved or Pending review).
   const existing = await getMnotifySenderIdStatus(cleanName, options);
   if (existing.ok) {
-    const rawStatus = String(
-      existing.payload?.summary?.status ||
-        existing.payload?.summary?.['sender status'] ||
-        existing.payload?.summary?.sender_status ||
-        existing.payload?.data?.status ||
-        '',
-    ).toLowerCase();
-    const isApproved =
-      (rawStatus.includes('approv') || rawStatus.includes('verif')) &&
-      !/\b(?:not\s+|un|dis)(?:approv|verif)/.test(rawStatus);
-    const isPending = rawStatus.includes('pending') || rawStatus.includes('submit');
-    if (isApproved || isPending) {
+    const existingStatus = extractMnotifySenderStatus(existing.payload);
+    if (existingStatus === 'verified' || existingStatus === 'submitted') {
       return existing;
     }
   }
@@ -178,7 +197,7 @@ export async function registerMnotifySenderId(
   // If mNotify BMS reports the name already exists, re-check its real status.
   if (!registered.ok && /exist|already|duplicate|registered/i.test(registered.error || '')) {
     const recheck = await getMnotifySenderIdStatus(cleanName, options);
-    if (recheck.ok && (recheck.payload?.summary?.status || recheck.payload?.summary?.['sender status'])) {
+    if (recheck.ok && extractMnotifySenderStatus(recheck.payload)) {
       return recheck;
     }
   }

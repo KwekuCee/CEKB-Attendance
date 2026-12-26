@@ -567,7 +567,7 @@ CREATE TABLE IF NOT EXISTS public.sms_templates (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- 7.6 Sender ID Requests (Moolre SMS Sender ID ownership & approval workflow)
+-- 7.6 Sender ID Requests (mNotify BMS Sender ID ownership & approval workflow)
 CREATE TABLE IF NOT EXISTS public.sender_id_requests (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_email TEXT NOT NULL,
@@ -1737,12 +1737,12 @@ VALUES (
 )
 ON CONFLICT (setting_key) DO NOTHING;
 
--- 13.6 SMS Gateway & Moolre SMS Management Config Seeds
+-- 13.6 SMS Gateway & mNotify BMS Management Config Seeds
 INSERT INTO public.admin_settings (setting_key, setting_value, setting_type, is_global)
 VALUES (
     'sms_config',
     '{
-        "provider": "Moolre",
+        "provider": "mNotify BMS",
         "senderId": "CE KORLE BU",
         "apiKey": "",
         "apiSecret": "",

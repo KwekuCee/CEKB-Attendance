@@ -13,18 +13,12 @@ import {
   parseMoolreTxStatus,
 } from '../supabase/functions/_shared/moolre-client.ts';
 import {
-  buildMoolreSmsHeaders,
-  formatMoolreSmsRecipient,
-  getMoolreSenderIdStatus,
-  getMoolreSmsBalance,
-  sendMoolreSms,
-} from '../supabase/functions/_shared/moolre-sms.ts';
-import {
   checkResendHealth,
   resolveResendFrom,
   sendResend,
 } from '../supabase/functions/_shared/mailer.ts';
 import {
+  extractMnotifySenderStatus,
   getMnotifySmsBalance,
   registerMnotifySenderId,
   sendMnotifySms,
@@ -91,7 +85,6 @@ test('Moolre private account status check uses X-API-KEY header on /open/account
       privateKey: 'priv_xyz',
       accountNumber: '1000012345',
       webhookSecret: '',
-      smsApiKey: '',
     },
     mockFetch,
   );
@@ -101,54 +94,6 @@ test('Moolre private account status check uses X-API-KEY header on /open/account
   assert.equal(capturedUrl, 'https://api.moolre.com/open/account/status');
   assert.equal(capturedHeaders['X-API-KEY'], 'priv_xyz');
   assert.equal(capturedHeaders['X-API-USER'], 'cekb_user');
-});
-
-test('Moolre SMS API sends X-API-VASKEY, formats 233 recipients, and checks balance and Sender IDs', async () => {
-  assert.equal(formatMoolreSmsRecipient('0241234567'), '233241234567');
-  assert.equal(formatMoolreSmsRecipient('+233551112222'), '233551112222');
-  assert.equal(buildMoolreSmsHeaders('vas_secret')['X-API-VASKEY'], 'vas_secret');
-
-  const calls: Array<{ url: string; headers: Record<string, string>; body: any }> = [];
-  const mockFetch = (async (url: string | URL, init?: RequestInit) => {
-    const body = init?.body ? JSON.parse(String(init.body)) : null;
-    calls.push({ url: String(url), headers: (init?.headers || {}) as Record<string, string>, body });
-    if (String(url).endsWith('/open/sms/send')) {
-      return new Response(
-        JSON.stringify({ status: 1, code: 'SMS01', message: 'Success', meta: { requestid: 'req_123' } }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
-    }
-    if (body?.type === 2) {
-      return new Response(
-        JSON.stringify({ status: 1, code: 'ASMQ03', data: { balance: 420 } }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
-    }
-    return new Response(
-      JSON.stringify({ status: 1, data: [{ senderid: 'CEKBGroup', approval: 'Approved' }] }),
-      { status: 200, headers: { 'Content-Type': 'application/json' } },
-    );
-  }) as typeof fetch;
-
-  const sent = await sendMoolreSms(['0241234567', '0509876543'], 'CEKBGroup', 'Service starts at 8am', {
-    vasKey: 'vas_test_key',
-    fetchImpl: mockFetch,
-  });
-  assert.equal(sent.accepted, 2);
-  assert.equal(sent.failed, 0);
-  assert.equal(sent.campaignIds[0], 'req_123');
-  assert.equal(calls[0].headers['X-API-VASKEY'], 'vas_test_key');
-  assert.equal(calls[0].body.type, 1);
-  assert.equal(calls[0].body.senderid, 'CEKBGroup');
-  assert.equal(calls[0].body.messages[0].recipient, '233241234567');
-
-  const bal = await getMoolreSmsBalance({ vasKey: 'vas_test_key', fetchImpl: mockFetch });
-  assert.equal(bal.ok, true);
-  assert.equal(bal.payload?.balance, 420);
-
-  const sid = await getMoolreSenderIdStatus('CEKBGroup', { vasKey: 'vas_test_key', fetchImpl: mockFetch });
-  assert.equal(sid.ok, true);
-  assert.equal(sid.payload?.summary?.status, 'Approved');
 });
 
 test('mNotify BMS SMS gateway registers Sender IDs with spaces, checks balance, and sends quick SMS', async () => {
@@ -301,6 +246,12 @@ test('mNotify BMS registerMnotifySenderId detects already-approved Sender IDs an
   assert.match(fallbackCalls[0], /\/senderid\/status/);
   assert.match(fallbackCalls[1], /\/senderid\/register/);
   assert.match(fallbackCalls[2], /\/senderid\/status/);
+
+  assert.equal(extractMnotifySenderStatus({ summary: { status: 'Approved' } }), 'verified');
+  assert.equal(extractMnotifySenderStatus({ summary: [{ status: 'Active' }] }), 'verified');
+  assert.equal(extractMnotifySenderStatus({ summary: { status: 'Pending' } }), 'submitted');
+  assert.equal(extractMnotifySenderStatus({ summary: { status: 'Not Approved' } }), 'rejected');
+  assert.equal(extractMnotifySenderStatus({ summary: { status: 'Inactive' } }), 'rejected');
 });
 
 test('Resend mailer supports RESEND_API_KEY, preserves RESEND_FROM_EMAIL display name, sanitizes headers, and checks health', async () => {
@@ -371,13 +322,14 @@ test('Environment placeholders and edge functions keep all Moolre and Resend sec
     'MOOLRE_PRIVATE_KEY=',
     'MOOLRE_ACCOUNT_NUMBER=',
     'MOOLRE_WEBHOOK_SECRET=',
-    'MOOLRE_SMS_API_KEY=',
+    'MNOTIFY_API_KEY=',
     'RESEND_API_KEY=',
     'RESEND_FROM_EMAIL=',
   ]) {
     assert.ok(envExample.includes(secretName), `Missing ${secretName} in .env.example`);
     assert.equal(envExample.includes(`VITE_${secretName}`), false, `Secret ${secretName} must never be VITE_-prefixed`);
   }
+  assert.equal(envExample.includes('MOOLRE_SMS_API_KEY'), false, 'MOOLRE_SMS_API_KEY must be removed');
 
   const moolrePaymentsSrc = fs.readFileSync(path.resolve('supabase/functions/moolre-payments/index.ts'), 'utf8');
   assert.match(moolrePaymentsSrc, /buildMoolreCollectionHeaders/);

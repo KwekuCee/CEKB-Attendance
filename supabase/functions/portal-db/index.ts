@@ -1,6 +1,7 @@
 import { rateLimit } from '../_shared/rate-limit.ts';
 import { sendMail, checkResendHealth } from '../_shared/mailer.ts';
 import {
+  extractMnotifySenderStatus,
   getActiveSmsProvider,
   getMnotifyCampaignReport,
   getMnotifySenderIdStatus,
@@ -1143,23 +1144,7 @@ async function sendSenderRequestAlert(sender: any, existingAlertId?: string) {
 }
 
 function senderStatusFromMnotify(payload: Record<string, any> | null): 'submitted' | 'verified' | 'rejected' | null {
-  const raw = String(
-    payload?.summary?.status ||
-      payload?.summary?.['sender status'] ||
-      payload?.summary?.sender_status ||
-      payload?.data?.status ||
-      '',
-  ).toLowerCase();
-  if ((raw.includes('approv') || raw.includes('verif')) && !/\b(?:not\s+|un|dis)(?:approv|verif)/.test(raw)) {
-    return 'verified';
-  }
-  if (raw.includes('reject') || raw.includes('declin') || /\bnot\s+approv/.test(raw)) {
-    return 'rejected';
-  }
-  if (raw.includes('pending') || raw.includes('submit') || raw.includes('review')) {
-    return 'submitted';
-  }
-  return null;
+  return extractMnotifySenderStatus(payload);
 }
 
 async function notifySenderOwner(sender: any, status: 'verified' | 'rejected', reason?: string | null) {
@@ -1235,31 +1220,38 @@ async function refreshSenderStatus(sender: any) {
     await logMnotifyFailure('Sender ID status');
     return { success: false, error: result.error || 'Could not refresh sender-ID status.' };
   }
+  const summaryItem = Array.isArray(result.payload?.summary) ? result.payload.summary[0] : result.payload?.summary;
+  const providerStatus = summaryItem?.status ? String(summaryItem.status) : null;
+  const providerMessage = result.payload?.message ? String(result.payload.message) : null;
   const status = senderStatusFromMnotify(result.payload);
   await admin.from('sender_id_requests').update({
     submission_response: result.payload,
     updated_at: new Date().toISOString(),
   }).eq('id', sender.id);
-  if (!status) return { success: true, status: sender.status, pending: true };
+  if (!status) return { success: true, status: sender.status, pending: true, providerStatus, providerMessage };
   if (status === sender.status) {
-    return { success: true, status };
+    return { success: true, status, providerStatus, providerMessage };
   }
   if (status === 'verified' || status === 'rejected') {
-    const updated = await setSenderStatus(sender, status, 'mNotify BMS API', result.payload?.summary?.reason || null);
-    return { ...updated, status };
+    const updated = await setSenderStatus(sender, status, 'mNotify BMS API', summaryItem?.reason || null);
+    return { ...updated, status, providerStatus, providerMessage };
   }
   await admin.from('sender_id_requests').update({ status: 'submitted', updated_at: new Date().toISOString() }).eq('id', sender.id);
   await addSenderStatusHistory(sender.id, 'mNotify BMS API', sender.status, 'submitted');
-  return { success: true, status: 'submitted' };
+  return { success: true, status: 'submitted', providerStatus, providerMessage };
 }
 
-async function pollMnotifyPending() {
+async function pollMnotifyPending(force = false) {
   const senderCutoff = new Date(Date.now() - 10 * 60 * 1000).toISOString();
   const reportCutoff = new Date(Date.now() - 5 * 60 * 1000).toISOString();
   const expiryCutoff = new Date(Date.now() - 72 * 3600 * 1000).toISOString();
+  let senderQuery = admin.from('sender_id_requests').select('*')
+    .in('status', ['pending', 'submitted']).is('deleted_at', null);
+  if (!force) {
+    senderQuery = senderQuery.eq('submission_status', 'submitted').lt('updated_at', senderCutoff);
+  }
   const [{ data: senders }, { data: campaigns }] = await Promise.all([
-    admin.from('sender_id_requests').select('*').eq('submission_status', 'submitted')
-      .in('status', ['pending', 'submitted']).is('deleted_at', null).lt('updated_at', senderCutoff).limit(100),
+    senderQuery.limit(100),
     admin.from('sms_campaigns').select('*').in('status', ['sent', 'partial'])
       .not('provider_campaign_id', 'is', null).gte('created_at', expiryCutoff)
       .or(`last_polled_at.is.null,last_polled_at.lt.${reportCutoff}`).limit(100),
@@ -1561,7 +1553,18 @@ async function handleMnotifyUserAction(body: any, session: Session | null, req: 
     const { data: sender } = await admin.from('sender_id_requests').select('*').eq('id', String(body.id || '')).ilike('user_email', email).is('deleted_at', null).maybeSingle();
     if (!sender) return json({ error: { message: 'Sender ID request not found.' } }, 404);
     const result = await refreshSenderStatus(sender);
-    return json(result.success ? { success: true, status: result.status, pending: result.pending } : { success: false, error: { message: result.error } }, result.success ? 200 : 502);
+    return json(
+      result.success
+        ? {
+            success: true,
+            status: result.status,
+            pending: result.pending,
+            providerStatus: result.providerStatus || null,
+            providerMessage: result.providerMessage || null,
+          }
+        : { success: false, error: { message: result.error } },
+      result.success ? 200 : 502,
+    );
   }
 
   if (op === 'contacts') {
@@ -2536,21 +2539,32 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
     if (!sender || !['failed', 'pending'].includes(sender.submission_status)) {
       return json({ error: { message: 'Only failed sender-ID submissions can be retried.' } }, 400);
     }
-    const result = await registerMnotifySenderId(sender.sender_name, sender.purpose);
-    const status = result.ok ? senderStatusFromMnotify(result.payload) || 'submitted' : 'failed';
+    let result = await registerMnotifySenderId(sender.sender_name, sender.purpose);
+    let status = result.ok ? senderStatusFromMnotify(result.payload) : 'failed';
+    if (result.ok && (!status || status === 'submitted')) {
+      const check = await getMnotifySenderIdStatus(sender.sender_name);
+      if (check.ok) {
+        const checkedStatus = senderStatusFromMnotify(check.payload);
+        if (checkedStatus === 'verified' || checkedStatus === 'rejected') {
+          result = check;
+          status = checkedStatus;
+        }
+      }
+    }
+    const finalStatus = result.ok ? (status || 'submitted') : 'failed';
     const { error } = await admin.from('sender_id_requests').update({
-      status, submission_status: result.ok ? 'submitted' : 'failed',
+      status: finalStatus, submission_status: result.ok ? 'submitted' : 'failed',
       submission_response: result.payload, submission_error: result.error,
       submitted_to_mnotify_at: result.ok ? new Date().toISOString() : null,
       updated_at: new Date().toISOString(),
     }).eq('id', sender.id);
     if (error) return json({ error: { message: 'Could not save retry result.' } }, 500);
-    await addSenderStatusHistory(sender.id, session.user_email || 'Developer', sender.status, status, result.error);
-    if (status === 'verified' || status === 'rejected') {
-      const notified = await setSenderStatus({ ...sender, status: 'submitted', notification_sent_at: null }, status, 'mNotify BMS API', result.payload?.summary?.reason || null);
+    await addSenderStatusHistory(sender.id, session.user_email || 'Developer', sender.status, finalStatus, result.error);
+    if (finalStatus === 'verified' || finalStatus === 'rejected') {
+      const notified = await setSenderStatus({ ...sender, status: 'submitted', notification_sent_at: null }, finalStatus, 'mNotify BMS API', result.payload?.summary?.reason || null);
       if (!notified.success) console.error('Could not notify user about sender-ID status:', notified.error);
     }
-    return json({ success: result.ok, status, error: result.error });
+    return json({ success: result.ok, status: finalStatus, error: result.error });
   }
 
   if (op === 'retrySenderAlert') {
@@ -2564,7 +2578,7 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
   if (op === 'refreshAllMnotify') {
     const limited = await rateLimit(req, 'mnotify-status-refresh', 6, 600, corsHeaders, session.user_email || session.role, true, true);
     if (limited) return limited;
-    const refreshed = await pollMnotifyPending();
+    const refreshed = await pollMnotifyPending(true);
     return json({ success: true, refreshed });
   }
 
@@ -2769,7 +2783,6 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
     const hasAccountNumber = Boolean(moolreCfg.accountNumber);
     const hasWebhookSecret = Boolean(moolreCfg.webhookSecret);
     const hasMnotifyKey = Boolean(Deno.env.get('MNOTIFY_API_KEY')?.trim());
-    const hasMoolreSmsKey = Boolean(moolreCfg.smsApiKey);
     const hasResendKey = Boolean(Deno.env.get('RESEND_API_KEY')?.trim());
     const hasResendFrom = Boolean(Deno.env.get('RESEND_FROM_EMAIL')?.trim());
     const smsProvider = getActiveSmsProvider();
@@ -2785,7 +2798,6 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
         hasAccountNumber,
         hasWebhookSecret,
         hasMnotifyKey,
-        hasMoolreSmsKey,
         hasResendKey,
         hasResendFrom,
         smsProvider,

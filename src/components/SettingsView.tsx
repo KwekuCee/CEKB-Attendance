@@ -1645,9 +1645,14 @@ function SenderSmsWorkspace() {
     if (result?.success) {
       if (result.status === 'verified') {
         setSelectedSenderId(id);
-        setNotice('Sender ID is approved on mNotify BMS and ready to send SMS!');
+        setNotice('Sender ID is approved on mNotify BMS (app.bms.africa) and ready to send SMS!');
       } else {
-        setNotice(result.pending ? 'mNotify BMS still reports this Sender ID as pending.' : `Sender ID status: ${result.status}.`);
+        const detail = result.providerStatus ? ` (BMS reports: ${result.providerStatus})` : '';
+        setNotice(
+          result.pending
+            ? `mNotify BMS still reports this Sender ID as pending${detail}.`
+            : `Sender ID status: ${result.status}${detail}.`,
+        );
       }
       await load();
     } else setError(result?.error?.message || 'Could not refresh approval status.');
@@ -1780,9 +1785,8 @@ function SenderSmsWorkspace() {
                 <p className="text-xs text-muted-foreground">{sender.purpose}</p>
                 <p className="text-xs text-muted-foreground">
                   Status: {sender.status === 'verified' ? 'Approved (ready to send SMS)' : sender.status}
-                  {sender.submission_response?.provider === 'moolre' ? ' · Saved by old Moolre setup (redeploy portal-db, then click Refresh status)' : ''}
-                  {sender.submission_response?.provider !== 'moolre' && sender.submission_response?.code ? ` · mNotify: ${sender.submission_response.code}` : ''}
-                  {sender.submission_response?.provider !== 'moolre' && sender.submission_response?.message ? ` (${sender.submission_response.message})` : ''}
+                  {sender.submission_response?.code ? ` · mNotify: ${sender.submission_response.code}` : ''}
+                  {sender.submission_response?.message ? ` (${sender.submission_response.message})` : ''}
                   {sender.submission_response?.summary?.status ? ` · ${sender.submission_response.summary.status}` : ''}
                   {sender.submission_error ? ` · ${sender.submission_error}` : ''}
                   {sender.rejection_reason ? ` · ${sender.rejection_reason}` : ''}

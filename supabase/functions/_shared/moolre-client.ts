@@ -12,7 +12,6 @@ export interface MoolreConfig {
   privateKey: string;
   accountNumber: string;
   webhookSecret: string;
-  smsApiKey: string;
 }
 
 function readServerEnv(name: string): string {
@@ -41,9 +40,6 @@ export function getMoolreConfig(override?: Partial<MoolreConfig>): MoolreConfig 
     (readServerEnv('MOOLRE_PRIVATE_KEY') || readServerEnv('MOOLRE_API_KEY'));
   const accountNumber = override?.accountNumber ?? readServerEnv('MOOLRE_ACCOUNT_NUMBER');
   const webhookSecret = override?.webhookSecret ?? readServerEnv('MOOLRE_WEBHOOK_SECRET');
-  const smsApiKey =
-    override?.smsApiKey ??
-    (readServerEnv('MOOLRE_SMS_API_KEY') || readServerEnv('MOOLRE_VAS_KEY'));
 
   return {
     apiUser: apiUser.trim(),
@@ -51,7 +47,6 @@ export function getMoolreConfig(override?: Partial<MoolreConfig>): MoolreConfig 
     privateKey: privateKey.trim(),
     accountNumber: accountNumber.trim(),
     webhookSecret: webhookSecret.trim(),
-    smsApiKey: smsApiKey.trim(),
   };
 }
 

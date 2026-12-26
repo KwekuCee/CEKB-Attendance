@@ -1474,7 +1474,7 @@ export async function runLocalPortal(payload: Record<string, any>, explicitToken
           hasPrivateKey: false,
           hasAccountNumber: false,
           hasWebhookSecret: false,
-          hasMoolreSmsKey: false,
+          hasMnotifyKey: false,
           hasResendKey: false,
           hasResendFrom: false,
           smsProvider: 'unconfigured',
@@ -1488,7 +1488,7 @@ export async function runLocalPortal(payload: Record<string, any>, explicitToken
         results: {
           moolreCollections: { ok: false, message: 'Deploy Edge Functions & set Supabase secrets to test live Moolre collections.' },
           moolrePrivate: { ok: false, message: 'Deploy Edge Functions & set MOOLRE_PRIVATE_KEY in Supabase Secrets.' },
-          moolreSms: { ok: false, message: 'Deploy Edge Functions & set MOOLRE_SMS_API_KEY in Supabase Secrets.' },
+          mnotifySms: { ok: false, message: 'Deploy Edge Functions & set MNOTIFY_API_KEY in Supabase Secrets.' },
           resendEmail: { ok: false, message: 'Deploy Edge Functions & set RESEND_API_KEY in Supabase Secrets.' },
           testEmail: null,
         },
