@@ -1,4 +1,4 @@
-import { StrictMode, lazy, Suspense } from 'react';
+import { StrictMode, lazy, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import { ToastProvider } from './context/ToastContext';
@@ -12,7 +12,51 @@ const DeveloperPortal = lazy(() => import('./components/DeveloperPortal'));
 const root = document.getElementById('root');
 if (!root) throw new Error('Application root is missing');
 
-const isDeveloper = window.location.pathname.replace(/\/+$/, '') === '/developer';
+function isDeveloperRoute(): boolean {
+  const path = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+  const hash = window.location.hash.replace(/^#\/?/, '').replace(/\/+$/, '').toLowerCase();
+  const params = new URLSearchParams(window.location.search);
+  const devParam = (params.get('developer') || '').toLowerCase();
+  return (
+    path === '/developer' ||
+    path.startsWith('/developer/') ||
+    hash === 'developer' ||
+    hash.startsWith('developer/') ||
+    devParam === '1' ||
+    devParam === 'true'
+  );
+}
+
+function RootRouter() {
+  const [isDeveloper, setIsDeveloper] = useState<boolean>(() => isDeveloperRoute());
+
+  useEffect(() => {
+    const syncRoute = () => setIsDeveloper(isDeveloperRoute());
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('hashchange', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('hashchange', syncRoute);
+    };
+  }, []);
+
+  if (isDeveloper) {
+    return (
+      <Suspense fallback={<div className="view-loader" role="status" aria-label="Loading"><span /></div>}>
+        <DeveloperPortal />
+      </Suspense>
+    );
+  }
+
+  return (
+    <MaintenanceGate>
+      <MobileOpeningScreen>
+        <App />
+        <PWAInstallPrompt />
+      </MobileOpeningScreen>
+    </MaintenanceGate>
+  );
+}
 
 // Suppress unhandled rejections and errors originating from browser extensions (e.g. MetaMask, Phantom)
 window.addEventListener('unhandledrejection', (event) => {
@@ -36,18 +80,7 @@ if ('serviceWorker' in navigator) {
 createRoot(root).render(
   <StrictMode>
     <ToastProvider>
-      {isDeveloper ? (
-        <Suspense fallback={null}>
-          <DeveloperPortal />
-        </Suspense>
-      ) : (
-        <MaintenanceGate>
-          <MobileOpeningScreen>
-            <App />
-            <PWAInstallPrompt />
-          </MobileOpeningScreen>
-        </MaintenanceGate>
-      )}
+      <RootRouter />
     </ToastProvider>
   </StrictMode>,
 );

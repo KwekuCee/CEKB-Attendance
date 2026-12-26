@@ -1,16 +1,38 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import fs from 'fs';
 import path from 'path';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 
 const DEFAULT_SUPABASE_URL = 'https://ufokdhrlmrztksmyrwpq.supabase.co';
+
+function spaFallbackRoutesPlugin(): Plugin {
+  let outDir = path.resolve(__dirname, 'dist');
+  return {
+    name: 'spa-fallback-routes',
+    configResolved(config) {
+      outDir = path.resolve(config.root, config.build.outDir);
+    },
+    closeBundle() {
+      const indexFile = path.join(outDir, 'index.html');
+      if (!fs.existsSync(indexFile)) return;
+      const html = fs.readFileSync(indexFile, 'utf8');
+      const developerDir = path.join(outDir, 'developer');
+      fs.mkdirSync(developerDir, { recursive: true });
+      fs.writeFileSync(path.join(developerDir, 'index.html'), html, 'utf8');
+      fs.writeFileSync(path.join(outDir, '404.html'), html, 'utf8');
+    },
+  };
+}
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const supabaseTarget = env.VITE_SUPABASE_URL || DEFAULT_SUPABASE_URL;
 
   return {
-    plugins: [react(), tailwindcss()],
+    base: '/',
+    appType: 'spa',
+    plugins: [react(), tailwindcss(), spaFallbackRoutesPlugin()],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
