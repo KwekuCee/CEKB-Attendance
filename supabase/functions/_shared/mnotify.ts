@@ -102,7 +102,10 @@ async function requestMnotify(
       signal: AbortSignal.timeout(15000),
     });
     const payload = (await response.json().catch(() => null)) as Record<string, any> | null;
-    const statusOk = response.ok && String(payload?.status || '').toLowerCase() === 'success';
+    const statusOk =
+      response.ok &&
+      (String(payload?.status || '').toLowerCase() === 'success' ||
+        String(payload?.code || '') === '2000');
     if (!statusOk) {
       const message =
         providerErrorText(payload?.message) ||
@@ -144,12 +147,43 @@ export async function registerMnotifySenderId(
       error: 'Sender ID must be 1–11 characters (letters, numbers, and spaces allowed).',
     };
   }
-  return requestMnotify(
+
+  // First check whether this Sender ID already exists in the mNotify BMS account
+  // (e.g. already Approved or Pending review in the mNotify BMS dashboard).
+  const existing = await getMnotifySenderIdStatus(cleanName, options);
+  if (existing.ok) {
+    const rawStatus = String(
+      existing.payload?.summary?.status ||
+        existing.payload?.summary?.['sender status'] ||
+        existing.payload?.summary?.sender_status ||
+        existing.payload?.data?.status ||
+        '',
+    ).toLowerCase();
+    const isApproved =
+      (rawStatus.includes('approv') || rawStatus.includes('verif')) &&
+      !/\b(?:not\s+|un|dis)(?:approv|verif)/.test(rawStatus);
+    const isPending = rawStatus.includes('pending') || rawStatus.includes('submit');
+    if (isApproved || isPending) {
+      return existing;
+    }
+  }
+
+  const registered = await requestMnotify(
     '/senderid/register',
     'POST',
     { sender_name: cleanName, purpose: String(purpose || '').trim() },
     options,
   );
+
+  // If mNotify BMS reports the name already exists, re-check its real status.
+  if (!registered.ok && /exist|already|duplicate|registered/i.test(registered.error || '')) {
+    const recheck = await getMnotifySenderIdStatus(cleanName, options);
+    if (recheck.ok && (recheck.payload?.summary?.status || recheck.payload?.summary?.['sender status'])) {
+      return recheck;
+    }
+  }
+
+  return registered;
 }
 
 export async function getMnotifySenderIdStatus(

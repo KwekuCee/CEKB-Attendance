@@ -1144,10 +1144,22 @@ async function sendSenderRequestAlert(sender: any, existingAlertId?: string) {
 }
 
 function senderStatusFromMnotify(payload: Record<string, any> | null): 'submitted' | 'verified' | 'rejected' | null {
-  const raw = String(payload?.summary?.status || payload?.summary?.['sender status'] || '').toLowerCase();
-  if (raw.includes('approv') || raw.includes('verif')) return 'verified';
-  if (raw.includes('reject') || raw.includes('declin')) return 'rejected';
-  if (raw.includes('pending') || raw.includes('submit')) return 'submitted';
+  const raw = String(
+    payload?.summary?.status ||
+      payload?.summary?.['sender status'] ||
+      payload?.summary?.sender_status ||
+      payload?.data?.status ||
+      '',
+  ).toLowerCase();
+  if ((raw.includes('approv') || raw.includes('verif')) && !/\b(?:not\s+|un|dis)(?:approv|verif)/.test(raw)) {
+    return 'verified';
+  }
+  if (raw.includes('reject') || raw.includes('declin') || /\bnot\s+approv/.test(raw)) {
+    return 'rejected';
+  }
+  if (raw.includes('pending') || raw.includes('submit') || raw.includes('review')) {
+    return 'submitted';
+  }
   return null;
 }
 
@@ -1225,9 +1237,12 @@ async function refreshSenderStatus(sender: any) {
     return { success: false, error: result.error || 'Could not refresh sender-ID status.' };
   }
   const status = senderStatusFromMnotify(result.payload);
+  await admin.from('sender_id_requests').update({
+    submission_response: result.payload,
+    updated_at: new Date().toISOString(),
+  }).eq('id', sender.id);
   if (!status) return { success: true, status: sender.status, pending: true };
   if (status === sender.status) {
-    await admin.from('sender_id_requests').update({ updated_at: new Date().toISOString() }).eq('id', sender.id);
     return { success: true, status };
   }
   if (status === 'verified' || status === 'rejected') {
@@ -1473,10 +1488,21 @@ async function handleMnotifyUserAction(body: any, session: Session | null, req: 
       sender = data;
     }
     await addSenderStatusHistory(sender.id, email, previousStatus, 'pending');
-    const provider = await registerMnotifySenderId(senderName, purpose);
+    let provider = await registerMnotifySenderId(senderName, purpose);
     if (!provider.ok) await logMnotifyFailure('Sender ID registration');
-    const providerStatus = provider.ok ? senderStatusFromMnotify(provider.payload) || 'submitted' : 'failed';
-    const updatedStatus = provider.ok ? providerStatus : 'failed';
+    let providerStatus = provider.ok ? senderStatusFromMnotify(provider.payload) : 'failed';
+    // If registration succeeded without returning an explicit status, query /senderid/status immediately.
+    if (provider.ok && (!providerStatus || providerStatus === 'submitted')) {
+      const check = await getMnotifySenderIdStatus(senderName);
+      if (check.ok) {
+        const checkedStatus = senderStatusFromMnotify(check.payload);
+        if (checkedStatus === 'verified' || checkedStatus === 'rejected') {
+          provider = check;
+          providerStatus = checkedStatus;
+        }
+      }
+    }
+    const updatedStatus = provider.ok ? (providerStatus || 'submitted') : 'failed';
     const { error: saveError } = await admin.from('sender_id_requests').update({
       status: updatedStatus,
       submission_status: provider.ok ? 'submitted' : 'failed',

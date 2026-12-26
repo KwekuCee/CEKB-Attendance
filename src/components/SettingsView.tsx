@@ -1616,6 +1616,11 @@ function SenderSmsWorkspace() {
           setError(
             'Your request was saved in the database, but the deployed portal-db Edge Function did not return an mNotify BMS confirmation. Redeploy portal-db to Supabase (supabase.exe functions deploy portal-db --no-verify-jwt), then click Edit & resubmit.',
           );
+        } else if (result.senderId?.status === 'verified') {
+          setSelectedSenderId(result.senderId.id);
+          setNotice(
+            `Sender ID "${result.senderId.sender_name}" is approved on mNotify BMS and ready to send SMS!`,
+          );
         } else {
           setNotice(result.providerAccepted
             ? `Sender ID submitted to mNotify BMS (${providerDetail}${reqRef}). Admin alert: ${result.alertStatus}.`
@@ -1638,7 +1643,12 @@ function SenderSmsWorkspace() {
     setError('');
     const result = await rawPortal({ action: 'mnotifyUser', op: 'refreshSenderId', id });
     if (result?.success) {
-      setNotice(result.pending ? 'mNotify BMS still reports this Sender ID as pending.' : `Sender ID status: ${result.status}.`);
+      if (result.status === 'verified') {
+        setSelectedSenderId(id);
+        setNotice('Sender ID is approved on mNotify BMS and ready to send SMS!');
+      } else {
+        setNotice(result.pending ? 'mNotify BMS still reports this Sender ID as pending.' : `Sender ID status: ${result.status}.`);
+      }
       await load();
     } else setError(result?.error?.message || 'Could not refresh approval status.');
     setBusy(false);
@@ -1769,7 +1779,7 @@ function SenderSmsWorkspace() {
                 <strong>{sender.sender_name}</strong>
                 <p className="text-xs text-muted-foreground">{sender.purpose}</p>
                 <p className="text-xs text-muted-foreground">
-                  Status: {sender.status}
+                  Status: {sender.status === 'verified' ? 'Approved (ready to send SMS)' : sender.status}
                   {sender.submission_response?.code ? ` · mNotify: ${sender.submission_response.code}` : ''}
                   {sender.submission_response?.message ? ` (${sender.submission_response.message})` : ''}
                   {sender.submission_response?.summary?.status ? ` · ${sender.submission_response.summary.status}` : ''}

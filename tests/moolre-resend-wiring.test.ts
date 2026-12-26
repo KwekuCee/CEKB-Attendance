@@ -157,6 +157,12 @@ test('mNotify BMS SMS gateway registers Sender IDs with spaces, checks balance, 
     const parsedUrl = String(url);
     const body = init?.body ? JSON.parse(String(init.body)) : null;
     calls.push({ url: parsedUrl, method: init?.method || 'GET', body });
+    if (parsedUrl.includes('/senderid/status')) {
+      return new Response(
+        JSON.stringify({ status: 'error', message: 'Sender ID not found' }),
+        { status: 404, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
     if (parsedUrl.includes('/senderid/register')) {
       return new Response(
         JSON.stringify({
@@ -198,8 +204,10 @@ test('mNotify BMS SMS gateway registers Sender IDs with spaces, checks balance, 
   assert.equal(reg.payload?.provider, 'mnotify');
   assert.equal(reg.payload?.code, '1000');
   assert.equal(reg.payload?.summary?.status, 'Pending');
-  assert.match(calls[0].url, /api\.mnotify\.com\/api\/senderid\/register\?key=mnotify_test_key/);
-  assert.deepEqual(calls[0].body, {
+  assert.match(calls[0].url, /api\.mnotify\.com\/api\/senderid\/status\?key=mnotify_test_key/);
+  assert.deepEqual(calls[0].body, { sender_name: 'GCYC MKC' });
+  assert.match(calls[1].url, /api\.mnotify\.com\/api\/senderid\/register\?key=mnotify_test_key/);
+  assert.deepEqual(calls[1].body, {
     sender_name: 'GCYC MKC',
     purpose: 'Weekly service reminders and church attendance notifications.',
   });
@@ -218,6 +226,81 @@ test('mNotify BMS SMS gateway registers Sender IDs with spaces, checks balance, 
   assert.equal(sent.campaignIds[0], 'cmp_001');
   assert.equal(sent.creditsUsed, 1);
   assert.equal(sent.creditsLeft, 249);
+});
+
+test('mNotify BMS registerMnotifySenderId detects already-approved Sender IDs and handles already-registered errors', async () => {
+  // Case 1: Sender ID is already Approved on mNotify BMS — must return immediately without re-registering.
+  const approvedCalls: string[] = [];
+  const approvedFetch = (async (url: string | URL) => {
+    const parsedUrl = String(url);
+    approvedCalls.push(parsedUrl);
+    if (parsedUrl.includes('/senderid/status')) {
+      return new Response(
+        JSON.stringify({
+          status: 'success',
+          code: '2000',
+          summary: { sender_name: 'GCYC MKC', status: 'Approved' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    throw new Error(`Unexpected call to ${parsedUrl}`);
+  }) as typeof fetch;
+
+  const alreadyApproved = await registerMnotifySenderId(
+    'GCYC MKC',
+    'Weekly service reminders.',
+    { apiKey: 'mnotify_test_key', fetchImpl: approvedFetch },
+  );
+  assert.equal(alreadyApproved.ok, true);
+  assert.equal(alreadyApproved.payload?.summary?.status, 'Approved');
+  assert.equal(approvedCalls.length, 1);
+  assert.match(approvedCalls[0], /\/senderid\/status/);
+
+  // Case 2: Initial status check says "Not Approved", register says "already registered", re-check returns "Approved".
+  let statusCheckCount = 0;
+  const fallbackCalls: string[] = [];
+  const fallbackFetch = (async (url: string | URL) => {
+    const parsedUrl = String(url);
+    fallbackCalls.push(parsedUrl);
+    if (parsedUrl.includes('/senderid/status')) {
+      statusCheckCount += 1;
+      if (statusCheckCount === 1) {
+        return new Response(
+          JSON.stringify({
+            status: 'success',
+            code: '2000',
+            summary: { sender_name: 'GCYC MKC', status: 'Not Approved' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          status: 'success',
+          code: '2000',
+          summary: { sender_name: 'GCYC MKC', status: 'Approved' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response(
+      JSON.stringify({ status: 'error', message: 'Sender name already registered' }),
+      { status: 400, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+  const recovered = await registerMnotifySenderId(
+    'GCYC MKC',
+    'Weekly service reminders.',
+    { apiKey: 'mnotify_test_key', fetchImpl: fallbackFetch },
+  );
+  assert.equal(recovered.ok, true);
+  assert.equal(recovered.payload?.summary?.status, 'Approved');
+  assert.equal(fallbackCalls.length, 3);
+  assert.match(fallbackCalls[0], /\/senderid\/status/);
+  assert.match(fallbackCalls[1], /\/senderid\/register/);
+  assert.match(fallbackCalls[2], /\/senderid\/status/);
 });
 
 test('Resend mailer supports RESEND_API_KEY, preserves RESEND_FROM_EMAIL display name, sanitizes headers, and checks health', async () => {
