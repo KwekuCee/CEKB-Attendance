@@ -2,7 +2,8 @@
 
 ## Move to the user's new Supabase project
 - [x] Confirm destination project is empty and explain full database export
-- [ ] Restore database and accounts — waits on the user's export and destination access
+- [x] Confirm destination direct connection details (host db.ufokdhrlmrztksmyrwpq.supabase.co, port 5432, db postgres, user postgres) and that the export is downloaded
+- [ ] Restore database and accounts into the destination project — user running pg_restore on Windows
 - [ ] Move storage and configure functions, secrets, sign-in and schedules — waits on destination setup
 - [ ] Verify destination and switch app after a final export — waits on completed migration
 
