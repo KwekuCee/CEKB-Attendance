@@ -1455,7 +1455,7 @@ export async function runLocalPortal(payload: Record<string, any>, explicitToken
       const s = payload.settings || {};
       const parsedUsd = s.monthlyFeeUsd !== undefined && s.monthlyFeeUsd !== null && !Number.isNaN(Number(s.monthlyFeeUsd))
         ? Math.max(0, Number(s.monthlyFeeUsd))
-        : DEFAULT_BILLING_SETTINGS.monthlyFeeUsd;
+        : (DEFAULT_BILLING_SETTINGS.monthlyFeeUsd ?? 50);
       const ghs = calculateGhsFee(parsedUsd);
       const parsedGrace = s.graceDays !== undefined && s.graceDays !== null && !Number.isNaN(Number(s.graceDays))
         ? Math.max(0, Math.min(31, Number(s.graceDays)))

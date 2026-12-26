@@ -1,5 +1,11 @@
 # Roadmap
 
+## Move to the user's new Supabase project
+- [x] Confirm destination project is empty and explain full database export
+- [ ] Restore database and accounts — waits on the user's export and destination access
+- [ ] Move storage and configure functions, secrets, sign-in and schedules — waits on destination setup
+- [ ] Verify destination and switch app after a final export — waits on completed migration
+
 ## Signed-out billing authentication error
 - [x] Prevent public homepage billing calls and preserve server authorization
 - [x] Verify homepage and expired-session recovery against the real server; all 35 regression tests pass
