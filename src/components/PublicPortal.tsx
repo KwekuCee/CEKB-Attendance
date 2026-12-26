@@ -447,6 +447,11 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
 
     // REQUIRED AUTH CODE VALIDATION (checked on the server)
     const ldrCodeCheck = await rawPortal({ action: 'verifyRegistrationCode', code: ldrAuthCode.trim() });
+    if (ldrCodeCheck?.error) {
+      const msg = typeof ldrCodeCheck.error === 'string' ? ldrCodeCheck.error : ldrCodeCheck.error?.message || 'Could not verify security code with the server.';
+      setLdrError(msg);
+      return;
+    }
     if (!ldrCodeCheck?.valid) {
       setLdrError('Invalid Authentication Code! Please enter a valid security code.');
       return;
@@ -568,6 +573,11 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
     // REQUIRED AUTH CODE VALIDATION — both registration and group pastor codes are checked on the server.
     const enteredCode = admAuthCode.trim().toUpperCase();
     const codeCheck = await rawPortal({ action: 'verifyRegistrationCode', code: enteredCode });
+    if (codeCheck?.error) {
+      const msg = typeof codeCheck.error === 'string' ? codeCheck.error : codeCheck.error?.message || 'Could not verify security code with the server.';
+      setAdmError(msg);
+      return;
+    }
     if (!codeCheck?.valid) {
       setAdmError('Invalid Authentication Code! Please enter a valid security code.');
       return;

@@ -72,6 +72,11 @@ export const LeaderRegistration: React.FC<LeaderRegistrationProps> = ({
     setIsSubmitting(true);
     try {
       const codeCheck = await rawPortal({ action: 'verifyRegistrationCode', code: authCode.trim() });
+      if (codeCheck?.error) {
+        const msg = typeof codeCheck.error === 'string' ? codeCheck.error : codeCheck.error?.message || 'Could not verify security code with the server.';
+        setAuthError(msg);
+        return;
+      }
       if (!codeCheck?.valid) {
         setAuthError('Invalid Authentication Code! Please enter a valid security code.');
         return;

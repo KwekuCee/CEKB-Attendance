@@ -116,6 +116,11 @@ export const GroupOverview: React.FC<GroupOverviewProps> = ({
     setFormError('');
 
     const codeCheck = await rawPortal({ action: 'verifyRegistrationCode', code: authCode.trim() });
+    if (codeCheck?.error) {
+      const msg = typeof codeCheck.error === 'string' ? codeCheck.error : codeCheck.error?.message || 'Could not verify security code with the server.';
+      setFormError(msg);
+      return;
+    }
     if (!codeCheck?.valid) {
       setFormError('Invalid Authentication Code! Please enter a valid security code.');
       return;

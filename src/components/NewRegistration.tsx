@@ -70,6 +70,12 @@ export const NewRegistration: React.FC<NewRegistrationProps> = ({
     setAuthError('');
 
     const codeCheck = await rawPortal({ action: 'verifyRegistrationCode', code: authCode.trim() });
+    if (codeCheck?.error) {
+      const errMsg = typeof codeCheck.error === 'string' ? codeCheck.error : codeCheck.error?.message || 'Could not verify security code with the server.';
+      setAuthError(errMsg);
+      toast.showError('Server Unavailable', errMsg);
+      return;
+    }
     if (!codeCheck?.valid) {
       const errMsg = 'Invalid Authentication Code! Please enter a valid security code.';
       setAuthError(errMsg);
