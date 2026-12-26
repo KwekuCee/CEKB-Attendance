@@ -137,7 +137,7 @@ WITH ranked AS (
     ctid,
     ROW_NUMBER() OVER (
       PARTITION BY member_id, attendance_date, LOWER(TRIM(service_type))
-      ORDER BY created_at ASC, id ASC
+      ORDER BY checked_in_at ASC, id ASC
     ) AS rn
   FROM public.attendance_records
   WHERE member_id IS NOT NULL
