@@ -233,10 +233,12 @@ test('Phase 1: church renames and deletions cascade across billing, evangelism, 
 
 test('Phase 1: Moolre payments enforces webhook verification, branch ownership, live credential guard, and HTML escaping', () => {
   const moolreSource = fs.readFileSync(path.resolve(process.cwd(), 'supabase/functions/moolre-payments/index.ts'), 'utf8');
-  assert.match(moolreSource, /MOOLRE_WEBHOOK_SECRET/);
-  assert.match(moolreSource, /https:\/\/api\.moolre\.com\/open\/transact\/status/);
+  const moolreClientSource = fs.readFileSync(path.resolve(process.cwd(), 'supabase/functions/_shared/moolre-client.ts'), 'utf8');
+  assert.match(moolreClientSource, /MOOLRE_WEBHOOK_SECRET/);
+  assert.match(moolreSource, /moolreCfg\.webhookSecret/);
+  assert.match(moolreSource, /\/open\/transact\/status/);
   assert.match(moolreSource, /canAccessTx\(session, tx\)/);
-  assert.match(moolreSource, /Live Mobile Money credentials are not configured/);
+  assert.match(moolreSource, /Live Moolre credentials.*are not configured/);
   assert.match(moolreSource, /escHtml\(tx\.church_name\)/);
 
   const migrationSql = fs.readFileSync(

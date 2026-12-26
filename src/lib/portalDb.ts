@@ -1657,7 +1657,27 @@ export async function runLocalPortal(payload: Record<string, any>, explicitToken
           configured: false,
           hasApiKey: false,
           hasApiUser: false,
+          hasPublicKey: false,
+          hasPrivateKey: false,
           hasAccountNumber: false,
+          hasWebhookSecret: false,
+          hasMoolreSmsKey: false,
+          hasResendKey: false,
+          hasResendFrom: false,
+          smsProvider: 'unconfigured',
+        },
+      };
+    }
+
+    if (op === 'testIntegrations') {
+      return {
+        success: true,
+        results: {
+          moolreCollections: { ok: false, message: 'Deploy Edge Functions & set Supabase secrets to test live Moolre collections.' },
+          moolrePrivate: { ok: false, message: 'Deploy Edge Functions & set MOOLRE_PRIVATE_KEY in Supabase Secrets.' },
+          moolreSms: { ok: false, message: 'Deploy Edge Functions & set MOOLRE_SMS_API_KEY in Supabase Secrets.' },
+          resendEmail: { ok: false, message: 'Deploy Edge Functions & set RESEND_API_KEY in Supabase Secrets.' },
+          testEmail: null,
         },
       };
     }

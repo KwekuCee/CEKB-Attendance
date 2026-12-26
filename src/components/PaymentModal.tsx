@@ -162,17 +162,22 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     setLoading(true);
     setError('');
     try {
+      const phoneCheck = validateGhanaPhone(phone);
       const res = await rawPortal({
         action: 'moolreVerifyOtp',
         externalRef,
         otpCode: otpCode.trim(),
         sessionId,
+        phone: phoneCheck.valid ? phoneCheck.formatted : undefined,
+        network,
       });
 
       setLoading(false);
       if (res?.success && res?.status === 'paid') {
         setStep('success');
         onSuccess();
+      } else if (res?.success && res?.status === 'pending') {
+        setStep('waiting');
       } else {
         setError(res?.error?.message || res?.error || 'Invalid OTP code. Please check and try again.');
       }

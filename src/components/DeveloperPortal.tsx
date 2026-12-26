@@ -81,6 +81,7 @@ export default function DeveloperPortal() {
   const [notice, setNotice] = useState('');
   const [revenueData, setRevenueData] = useState<any>(null);
   const [billingConfig, setBillingConfig] = useState<any>(null);
+  const [credentialsStatus, setCredentialsStatus] = useState<any>(null);
   const [financesMode, setFinancesMode] = useState<'real' | 'test'>('real');
 
   const fetchRevenuePage = async (page = 1, mode: 'real' | 'test' = financesMode) => {
@@ -105,7 +106,10 @@ export default function DeveloperPortal() {
       setStats(s.data);
       setA(an?.data || null);
       if (rev?.success) setRevenueData(rev.data);
-      if (bill?.success) setBillingConfig(bill.settings);
+      if (bill?.success) {
+        setBillingConfig(bill.settings);
+        setCredentialsStatus(bill.credentialsStatus || null);
+      }
     } else {
       sessionStorage.removeItem(DEV_TOKEN_KEY);
       setToken(null);
@@ -329,7 +333,15 @@ export default function DeveloperPortal() {
             )}
             {tab === 'audit' && <Audit a={a} />}
             {tab === 'health' && <Health s={stats} a={a} act={act} />}
-            {tab === 'settings' && <Settings a={a} act={act} billingConfig={billingConfig} />}
+            {tab === 'settings' && (
+              <Settings
+                a={a}
+                act={act}
+                token={token}
+                billingConfig={billingConfig}
+                credentialsStatus={credentialsStatus}
+              />
+            )}
           </>
         )}
       </main>
@@ -3222,7 +3234,7 @@ function Storage({ a, token, reload, notify }: any) {
 /*                    11. PLATFORM SETTINGS & MATRIX                          */
 /* ========================================================================== */
 
-function Settings({ a, act, billingConfig }: any) {
+function Settings({ a, act, token, billingConfig, credentialsStatus }: any) {
   const [p, setP] = useState<any>(() => ({
     platformName: 'CEKB Group',
     tagline: 'Every presence counts.',
@@ -3384,7 +3396,13 @@ function Settings({ a, act, billingConfig }: any) {
           </div>
         </Card>
 
-        <DeveloperBillingSettingsCard billing={billing} setBilling={setBilling} act={act} />
+        <DeveloperBillingSettingsCard
+          billing={billing}
+          setBilling={setBilling}
+          act={act}
+          token={token}
+          credentialsStatus={credentialsStatus}
+        />
       </div>
 
       <div className="flex flex-wrap gap-3">

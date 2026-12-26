@@ -1,3 +1,14 @@
+// Unified SMS gateway for Edge Functions.
+// Prioritizes Moolre SMS API when MOOLRE_SMS_API_KEY (or MOOLRE_VAS_KEY) is configured,
+// and falls back to legacy mNotify when MNOTIFY_API_KEY is configured instead.
+
+import {
+  isMoolreSmsConfigured,
+  sendMoolreSms,
+  getMoolreSmsBalance,
+  getMoolreSenderIdStatus,
+} from './moolre-sms.ts';
+
 const MNOTIFY_SMS_URL = 'https://api.mnotify.com/api/sms/quick';
 const MNOTIFY_API_URL = 'https://api.mnotify.com/api';
 const RECIPIENTS_PER_REQUEST = 100;
@@ -18,13 +29,19 @@ export interface MnotifyResult {
   error: string | null;
 }
 
+export function getActiveSmsProvider(): 'moolre' | 'mnotify' | 'unconfigured' {
+  if (isMoolreSmsConfigured()) return 'moolre';
+  if (Deno.env.get('MNOTIFY_API_KEY')?.trim()) return 'mnotify';
+  return 'unconfigured';
+}
+
 async function requestMnotify(
   path: string,
   method: 'GET' | 'POST',
   body?: Record<string, unknown>,
 ): Promise<MnotifyResult> {
   const apiKey = Deno.env.get('MNOTIFY_API_KEY')?.trim();
-  if (!apiKey) return { ok: false, payload: null, error: 'MNOTIFY_API_KEY is not configured.' };
+  if (!apiKey) return { ok: false, payload: null, error: 'Neither MOOLRE_SMS_API_KEY nor MNOTIFY_API_KEY is configured.' };
   const url = new URL(`${MNOTIFY_API_URL}${path}`);
   url.searchParams.set('key', apiKey);
   try {
@@ -45,19 +62,57 @@ async function requestMnotify(
   }
 }
 
-export async function registerMnotifySenderId(senderName: string, purpose: string) {
+export async function registerMnotifySenderId(senderName: string, purpose: string): Promise<MnotifyResult> {
+  if (isMoolreSmsConfigured()) {
+    // Moolre Sender IDs are approved in app.moolre.com; check whether this ID is already approved.
+    const status = await getMoolreSenderIdStatus(senderName);
+    if (status.ok && status.payload?.summary?.matched) {
+      return status;
+    }
+    return {
+      ok: true,
+      payload: {
+        status: 'success',
+        provider: 'moolre',
+        summary: {
+          sender_name: senderName,
+          status: 'Pending',
+          note: 'Register and approve this Sender ID in app.moolre.com under SMS Settings.',
+        },
+      },
+      error: null,
+    };
+  }
   return requestMnotify('/senderid/register', 'POST', { sender_name: senderName, purpose });
 }
 
-export async function getMnotifySenderIdStatus(senderName: string) {
+export async function getMnotifySenderIdStatus(senderName: string): Promise<MnotifyResult> {
+  if (isMoolreSmsConfigured()) {
+    return getMoolreSenderIdStatus(senderName);
+  }
   return requestMnotify('/senderid/status', 'POST', { sender_name: senderName });
 }
 
-export async function getMnotifySmsBalance() {
+export async function getMnotifySmsBalance(): Promise<MnotifyResult> {
+  if (isMoolreSmsConfigured()) {
+    return getMoolreSmsBalance();
+  }
   return requestMnotify('/balance/sms', 'GET');
 }
 
-export async function getMnotifyCampaignReport(campaignId: string) {
+export async function getMnotifyCampaignReport(campaignId: string): Promise<MnotifyResult> {
+  if (isMoolreSmsConfigured()) {
+    return {
+      ok: true,
+      payload: {
+        status: 'success',
+        provider: 'moolre',
+        report: [],
+        message: 'Moolre SMS delivery reports are viewable in your Moolre SMS dashboard.',
+      },
+      error: null,
+    };
+  }
   return requestMnotify(`/campaign/${encodeURIComponent(campaignId)}`, 'GET');
 }
 
@@ -92,6 +147,10 @@ export async function sendMnotifySms(
   sender: string,
   message: string,
 ): Promise<AdminSmsResult> {
+  if (isMoolreSmsConfigured()) {
+    return sendMoolreSms(recipients, sender, message);
+  }
+
   const apiKey = Deno.env.get('MNOTIFY_API_KEY')?.trim();
   if (!apiKey) {
     return {
@@ -101,7 +160,7 @@ export async function sendMnotifySms(
       creditsUsed: 0,
       creditsLeft: null,
       campaignIds: [],
-      error: 'The MNOTIFY_API_KEY server secret is not configured.',
+      error: 'Configure the MOOLRE_SMS_API_KEY (or MNOTIFY_API_KEY) server secret before sending SMS.',
     };
   }
 

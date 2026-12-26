@@ -1,6 +1,7 @@
 import { rateLimit } from '../_shared/rate-limit.ts';
-import { sendMail } from '../_shared/mailer.ts';
+import { sendMail, checkResendHealth } from '../_shared/mailer.ts';
 import {
+  getActiveSmsProvider,
   getMnotifyCampaignReport,
   getMnotifySenderIdStatus,
   getMnotifySmsBalance,
@@ -8,6 +9,8 @@ import {
   sendMnotifyMessage,
   sendMnotifySms,
 } from '../_shared/mnotify.ts';
+import { getMoolreConfig, checkMoolrePrivateAccountStatus } from '../_shared/moolre-client.ts';
+import { getMoolreSmsBalance } from '../_shared/moolre-sms.ts';
 import { summarizeDeveloperAccounts } from '../_shared/developer-analytics.ts';
 import { getPlatformConfig, type PlatformConfig } from '../_shared/platform.ts';
 import { estimateSmsCost } from '../_shared/smsPricing.ts';
@@ -2725,17 +2728,96 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
   if (op === 'getBillingSettings') {
     const { data } = await admin.from('admin_settings').select('setting_value').eq('setting_key', 'billing').maybeSingle();
     const settings: BillingSettings = { ...DEFAULT_BILLING_SETTINGS, ...(data?.setting_value || {}) };
-    const hasApiKey = Boolean(Deno.env.get('MOOLRE_API_KEY')?.trim());
-    const hasApiUser = Boolean(Deno.env.get('MOOLRE_API_USER')?.trim());
-    const hasAccountNumber = Boolean(Deno.env.get('MOOLRE_ACCOUNT_NUMBER')?.trim());
+    const moolreCfg = getMoolreConfig();
+    const hasApiUser = Boolean(moolreCfg.apiUser);
+    const hasPublicKey = Boolean(moolreCfg.publicKey);
+    const hasPrivateKey = Boolean(moolreCfg.privateKey);
+    const hasAccountNumber = Boolean(moolreCfg.accountNumber);
+    const hasWebhookSecret = Boolean(moolreCfg.webhookSecret);
+    const hasMoolreSmsKey = Boolean(moolreCfg.smsApiKey);
+    const hasResendKey = Boolean(Deno.env.get('RESEND_API_KEY')?.trim());
+    const hasResendFrom = Boolean(Deno.env.get('RESEND_FROM_EMAIL')?.trim());
+    const smsProvider = getActiveSmsProvider();
     return json({
       success: true,
       settings,
       credentialsStatus: {
-        configured: hasApiKey && hasApiUser && hasAccountNumber,
-        hasApiKey,
+        configured: hasApiUser && hasPublicKey && hasAccountNumber,
+        hasApiKey: hasPublicKey || hasPrivateKey,
         hasApiUser,
+        hasPublicKey,
+        hasPrivateKey,
         hasAccountNumber,
+        hasWebhookSecret,
+        hasMoolreSmsKey,
+        hasResendKey,
+        hasResendFrom,
+        smsProvider,
+      },
+    });
+  }
+
+  if (op === 'testIntegrations') {
+    const limited = await rateLimit(req, 'dev-test-integrations', 10, 300, corsHeaders, session.user_email || session.role, true, true);
+    if (limited) return limited;
+
+    const moolreCfg = getMoolreConfig();
+    const testEmail = typeof body.testEmail === 'string' ? body.testEmail.trim() : '';
+
+    const [moolrePrivate, moolreSms, resendHealth] = await Promise.all([
+      checkMoolrePrivateAccountStatus(moolreCfg),
+      getMoolreSmsBalance(),
+      checkResendHealth(),
+    ]);
+
+    let testEmailResult: { ok: boolean; message: string } | null = null;
+    if (testEmail) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(testEmail)) {
+        testEmailResult = { ok: false, message: 'Enter a valid email address for the test message.' };
+      } else {
+        const sent = await sendMail({
+          to: testEmail,
+          subject: 'CEKB Resend Email Connection Verified',
+          html: `<p>Your Resend email integration is active and sending from the CEKB portal.</p><p>Sent at ${new Date().toUTCString()}.</p>`,
+        });
+        testEmailResult = {
+          ok: sent.ok,
+          message: sent.ok
+            ? `Test email delivered via ${sent.via || 'resend'}${sent.id ? ` (${sent.id})` : ''}.`
+            : sent.error || 'Could not send test email.',
+        };
+      }
+    }
+
+    await log('Tested Moolre Payments, Moolre SMS, and Resend Email integrations', 'Settings');
+    return json({
+      success: true,
+      results: {
+        moolreCollections: {
+          ok: Boolean(moolreCfg.apiUser && moolreCfg.publicKey && moolreCfg.accountNumber),
+          message:
+            moolreCfg.apiUser && moolreCfg.publicKey && moolreCfg.accountNumber
+              ? 'Public Key (X-API-PUBKEY), API User, and Account Number are configured.'
+              : 'Set MOOLRE_API_USER, MOOLRE_PUBLIC_KEY, and MOOLRE_ACCOUNT_NUMBER in Supabase Edge Function Secrets.',
+        },
+        moolrePrivate: {
+          ok: moolrePrivate.ok,
+          balance: moolrePrivate.balance ?? null,
+          message: moolrePrivate.message,
+        },
+        moolreSms: {
+          ok: moolreSms.ok,
+          balance: moolreSms.ok ? (moolreSms.payload?.balance ?? null) : null,
+          message: moolreSms.ok
+            ? `Connected to Moolre SMS (Balance: ${moolreSms.payload?.balance ?? 0}).`
+            : moolreSms.error || 'MOOLRE_SMS_API_KEY not configured.',
+        },
+        resendEmail: {
+          ok: resendHealth.ok,
+          domains: resendHealth.domains || [],
+          message: resendHealth.message,
+        },
+        testEmail: testEmailResult,
       },
     });
   }
@@ -3351,14 +3433,18 @@ Deno.serve(async (req) => {
       case 'moolreStatus': {
         // Payment actions live in the moolre-payments function; forward them.
         const map: Record<string, string> = { moolreInitiate: 'initiate', moolreVerifyOtp: 'verify-otp', moolreStatus: 'status' };
+        const forwardHeaders: Record<string, string> = {
+          'Content-Type': 'application/json',
+        };
+        const fwdApiKey = req.headers.get('apikey');
+        const fwdAuth = req.headers.get('authorization');
+        const fwdSession = req.headers.get('x-portal-session');
+        if (fwdApiKey) forwardHeaders['apikey'] = fwdApiKey;
+        if (fwdAuth) forwardHeaders['authorization'] = fwdAuth;
+        if (fwdSession) forwardHeaders['x-portal-session'] = fwdSession;
         const res = await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/moolre-payments`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            apikey: req.headers.get('apikey') || '',
-            authorization: req.headers.get('authorization') || '',
-            'x-portal-session': req.headers.get('x-portal-session') || '',
-          },
+          headers: forwardHeaders,
           body: JSON.stringify({ ...body, action: map[String(body.action)] }),
         });
         const text = await res.text();

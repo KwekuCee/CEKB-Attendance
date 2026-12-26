@@ -1,5 +1,7 @@
 // Moolre Monthly Subscription Payments Edge Function
-// Handles payment initiation, OTP verification, status polling, and Moolre webhooks.
+// Handles Mobile Money collection initiation, OTP confirmation, status polling, and Moolre webhooks.
+// Uses X-API-USER + X-API-PUBKEY (MOOLRE_PUBLIC_KEY) for collections and status verification,
+// keeping MOOLRE_PRIVATE_KEY strictly reserved for private account/payout operations.
 
 import { corsHeaders as baseCorsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -16,6 +18,15 @@ import {
   validateWebhookAmount,
   BillingSettings,
 } from '../_shared/billing.ts';
+import {
+  MOOLRE_API_BASE,
+  getMoolreConfig,
+  buildMoolreCollectionHeaders,
+  buildMoolreInitiatePayload,
+  buildMoolreStatusPayload,
+  detectMoolreNeedsOtp,
+  parseMoolreTxStatus,
+} from '../_shared/moolre-client.ts';
 
 const corsHeaders = {
   ...baseCorsHeaders,
@@ -89,11 +100,67 @@ const VerifyOtpSchema = z.object({
   externalRef: z.string().min(1),
   otpCode: z.string().min(3),
   sessionId: z.string().optional(),
+  phone: z.string().optional(),
+  network: z.string().optional(),
 });
 
 const StatusSchema = z.object({
   externalRef: z.string().min(1),
 });
+
+async function markTransactionPaid(tx: any, externalRef: string, rawPayload: unknown, actor: string) {
+  const now = new Date().toISOString();
+  await admin
+    .from('payment_transactions')
+    .update({
+      status: 'paid',
+      raw_response: rawPayload,
+      updated_at: now,
+    })
+    .eq('id', tx.id);
+
+  await admin.from('church_subscriptions').upsert(
+    {
+      church_name: tx.church_name,
+      church_id: tx.church_id,
+      period: tx.period,
+      amount: tx.amount,
+      status: 'paid',
+      is_test: Boolean(tx.is_test),
+      paid_at: now,
+      payment_reference: externalRef,
+      updated_at: now,
+    },
+    { onConflict: 'church_name,period' }
+  );
+
+  await admin.from('audit_logs').insert({
+    actor,
+    action: `Subscription paid for ${tx.church_name} (${tx.period}) via Mobile Money (GH₵ ${tx.amount})`,
+    category: 'Finance',
+    icon: 'payments',
+  });
+
+  if (tx.payer_email) {
+    sendMail({
+      to: tx.payer_email,
+      subject: `Payment Receipt: CEKB Subscription for ${String(tx.church_name || '').replace(/[\r\n]/g, ' ')} (${tx.period})`,
+      html: `<div style="font-family: sans-serif; max-width: 560px; margin: 0 auto; padding: 24px;">
+        <h2 style="color: #000f22;">Payment Receipt — CEKB Group</h2>
+        <p>Thank you. Your church subscription payment has been received and confirmed.</p>
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; margin: 16px 0;">
+          <p style="margin: 4px 0;"><strong>Church:</strong> ${escHtml(tx.church_name)}</p>
+          <p style="margin: 4px 0;"><strong>Period:</strong> ${escHtml(tx.period)}</p>
+          <p style="margin: 4px 0;"><strong>Amount Paid:</strong> GH₵ ${Number(tx.amount).toFixed(2)}</p>
+          <p style="margin: 4px 0;"><strong>Channel:</strong> ${escHtml(tx.channel)} (${escHtml(tx.masked_phone)})</p>
+          <p style="margin: 4px 0;"><strong>Reference:</strong> ${escHtml(externalRef)}</p>
+          <p style="margin: 4px 0;"><strong>Date:</strong> ${escHtml(new Date().toLocaleString())}</p>
+        </div>
+        <p style="color: #64748b; font-size: 13px;">Your pastor and administrator portal access is active for this period.</p>
+      </div>`,
+    }).catch((err) => console.error('Failed to send payment receipt email:', err));
+  }
+}
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
@@ -104,7 +171,8 @@ Deno.serve(async (req) => {
   try {
     // ---------------------------------------------------------------- Webhook
     if (path.endsWith('/webhook')) {
-      const configuredSecret = Deno.env.get('MOOLRE_WEBHOOK_SECRET')?.trim() || '';
+      const moolreCfg = getMoolreConfig();
+      const configuredSecret = moolreCfg.webhookSecret;
       const providedSecret = (
         req.headers.get('x-moolre-secret') ||
         req.headers.get('x-webhook-secret') ||
@@ -146,31 +214,26 @@ Deno.serve(async (req) => {
       }
 
       const billingSettings = await getBillingSettings();
-      const apiKey = Deno.env.get('MOOLRE_API_KEY')?.trim();
-      const apiUser = Deno.env.get('MOOLRE_API_USER')?.trim();
 
       // Never trust an unverified webhook payload for live transactions:
-      // confirm status directly with Moolre's status API before marking paid.
+      // confirm status directly with Moolre's status API using X-API-USER + X-API-PUBKEY.
       if (!tx.is_test) {
-        if (!apiKey || !apiUser) {
+        if (!moolreCfg.apiUser || !moolreCfg.publicKey || !moolreCfg.accountNumber) {
           return json({ error: 'Live payment verification unavailable' }, 503);
         }
         try {
-          const verifyRes = await fetch('https://api.moolre.com/open/transact/status', {
+          const verifyRes = await fetch(`${MOOLRE_API_BASE}/open/transact/status`, {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-API-USER': apiUser,
-              'X-API-KEY': apiKey,
-            },
-            body: JSON.stringify({ externalref: externalRef }),
+            headers: buildMoolreCollectionHeaders(moolreCfg),
+            body: JSON.stringify(buildMoolreStatusPayload(externalRef, moolreCfg.accountNumber)),
+            signal: AbortSignal.timeout(15000),
           });
           const verifyData = await verifyRes.json().catch(() => null);
-          const verifiedStatus = Number(verifyData?.data?.txstatus ?? verifyData?.status);
-          if (txstatus === 1 && verifiedStatus !== 1) {
+          const verifiedState = parseMoolreTxStatus(verifyData);
+          if (txstatus === 1 && verifiedState !== 'paid') {
             await admin.from('audit_logs').insert({
               actor: 'Moolre Webhook',
-              action: `Webhook verification failed for ${tx.church_name} (${externalRef}): provider status ${verifiedStatus}`,
+              action: `Webhook verification failed for ${tx.church_name} (${externalRef}): provider status ${verifiedState}`,
               category: 'Security',
               icon: 'warning',
             });
@@ -198,59 +261,7 @@ Deno.serve(async (req) => {
 
       // txstatus: 1 = success, 2 = failed
       if (txstatus === 1) {
-        const now = new Date().toISOString();
-        await admin
-          .from('payment_transactions')
-          .update({
-            status: 'paid',
-            raw_response: body,
-            updated_at: now,
-          })
-          .eq('id', tx.id);
-
-        await admin.from('church_subscriptions').upsert(
-          {
-            church_name: tx.church_name,
-            church_id: tx.church_id,
-            period: tx.period,
-            amount: tx.amount,
-            status: 'paid',
-            is_test: Boolean(tx.is_test),
-            paid_at: now,
-            payment_reference: externalRef,
-            updated_at: now,
-          },
-          { onConflict: 'church_name,period' }
-        );
-
-        await admin.from('audit_logs').insert({
-          actor: 'Moolre',
-          action: `Subscription paid for ${tx.church_name} (${tx.period}) via Mobile Money (GH₵ ${tx.amount})`,
-          category: 'Finance',
-          icon: 'payments',
-        });
-
-        // Send confirmation receipt email if email is present
-        if (tx.payer_email) {
-          sendMail({
-            to: tx.payer_email,
-            subject: `Payment Receipt: CEKB Subscription for ${String(tx.church_name || '').replace(/[\r\n]/g, ' ')} (${tx.period})`,
-            html: `<div style="font-family: sans-serif; max-width: 560px; margin: 0 auto; padding: 24px;">
-              <h2 style="color: #000f22;">Payment Receipt — CEKB Group</h2>
-              <p>Thank you. Your church subscription payment has been received and confirmed.</p>
-              <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; margin: 16px 0;">
-                <p style="margin: 4px 0;"><strong>Church:</strong> ${escHtml(tx.church_name)}</p>
-                <p style="margin: 4px 0;"><strong>Period:</strong> ${escHtml(tx.period)}</p>
-                <p style="margin: 4px 0;"><strong>Amount Paid:</strong> GH₵ ${Number(tx.amount).toFixed(2)}</p>
-                <p style="margin: 4px 0;"><strong>Channel:</strong> ${escHtml(tx.channel)} (${escHtml(tx.masked_phone)})</p>
-                <p style="margin: 4px 0;"><strong>Reference:</strong> ${escHtml(externalRef)}</p>
-                <p style="margin: 4px 0;"><strong>Date:</strong> ${escHtml(new Date().toLocaleString())}</p>
-              </div>
-              <p style="color: #64748b; font-size: 13px;">Your pastor and administrator portal access is active for this period.</p>
-            </div>`,
-          }).catch((err) => console.error('Failed to send payment receipt email:', err));
-        }
-
+        await markTransactionPaid(tx, externalRef, body, 'Moolre');
         return json({ success: true, status: 'paid' });
       } else if (txstatus === 2) {
         await admin
@@ -310,14 +321,12 @@ Deno.serve(async (req) => {
       }
 
       const isTest = Boolean(billingSettings.testMode);
-      const apiKey = Deno.env.get('MOOLRE_API_KEY')?.trim();
-      const apiUser = Deno.env.get('MOOLRE_API_USER')?.trim();
-      const accountNumber = Deno.env.get('MOOLRE_ACCOUNT_NUMBER')?.trim();
+      const moolreCfg = getMoolreConfig();
 
       // Never silently fall back to fake auto-approval when live mode is enabled
-      if (!isTest && (!apiKey || !apiUser || !accountNumber)) {
+      if (!isTest && (!moolreCfg.publicKey || !moolreCfg.apiUser || !moolreCfg.accountNumber)) {
         return json(
-          { error: { message: 'Live Mobile Money credentials are not configured yet. Please contact the platform administrator.' } },
+          { error: { message: 'Live Moolre credentials (MOOLRE_API_USER, MOOLRE_PUBLIC_KEY, MOOLRE_ACCOUNT_NUMBER) are not configured yet.' } },
           503,
         );
       }
@@ -367,35 +376,46 @@ Deno.serve(async (req) => {
         });
       }
 
-      // Live Moolre API Request
+      // Live Moolre API Request using X-API-USER + X-API-PUBKEY
       try {
-        const moolreRes = await fetch('https://api.moolre.com/open/transact/payment', {
+        const payload = buildMoolreInitiatePayload({
+          accountNumber: moolreCfg.accountNumber,
+          channelCode,
+          payer: phoneValidation.formatted,
+          amount,
+          externalRef,
+          reference: `CEKB Subscription - ${churchName} (${period})`,
+        });
+
+        const moolreRes = await fetch(`${MOOLRE_API_BASE}/open/transact/payment`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-API-USER': apiUser!,
-            'X-API-KEY': apiKey!,
-          },
-          body: JSON.stringify({
-            accountnumber: accountNumber,
-            channel: parseInt(channelCode, 10),
-            currency: 'GHS',
-            payer: phoneValidation.formatted,
-            amount: amount,
-            externalref: externalRef,
-            reference: `CEKB Subscription - ${churchName} (${period})`,
-          }),
+          headers: buildMoolreCollectionHeaders(moolreCfg),
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(20000),
         });
 
         const moolreData = await moolreRes.json().catch(() => null);
 
-        // Update raw response
         await admin
           .from('payment_transactions')
-          .update({ raw_response: moolreData, moolre_reference: moolreData?.data?.transactionid || null })
+          .update({
+            raw_response: moolreData,
+            moolre_reference: moolreData?.data?.transactionid || null,
+            session_id: moolreData?.data?.sessionid || null,
+            updated_at: new Date().toISOString(),
+          })
           .eq('external_ref', externalRef);
 
-        const needsOtp = Boolean(moolreData?.data?.needs_otp || channelName === 'Telecel');
+        if (!moolreRes.ok || (Number(moolreData?.status) === 0 && !detectMoolreNeedsOtp(moolreData, channelName))) {
+          return json({
+            success: false,
+            error: {
+              message: String(moolreData?.message || 'Moolre could not initiate the payment prompt. Please check the number and try again.').slice(0, 220),
+            },
+          }, 502);
+        }
+
+        const needsOtp = detectMoolreNeedsOtp(moolreData, channelName);
 
         return json({
           success: true,
@@ -410,7 +430,7 @@ Deno.serve(async (req) => {
           sessionId: moolreData?.data?.sessionid || undefined,
           promptSent: !needsOtp,
           message: needsOtp
-            ? 'Please enter the authorization OTP sent to your phone.'
+            ? (moolreData?.message || 'Please enter the authorization OTP sent to your phone.')
             : `Approval prompt sent to ${maskedPhone}. Please authorize GH₵ ${amount} on your phone.`,
         });
       } catch (err: any) {
@@ -429,7 +449,7 @@ Deno.serve(async (req) => {
         return json({ error: { message: 'Invalid OTP submission.' } }, 400);
       }
 
-      const { externalRef, otpCode, sessionId } = parsed.data;
+      const { externalRef, otpCode, sessionId, phone, network } = parsed.data;
       const { data: tx } = await admin
         .from('payment_transactions')
         .select('*')
@@ -442,86 +462,77 @@ Deno.serve(async (req) => {
       }
 
       const billingSettings = await getBillingSettings();
-      const apiKey = Deno.env.get('MOOLRE_API_KEY')?.trim();
-      const apiUser = Deno.env.get('MOOLRE_API_USER')?.trim();
+      const moolreCfg = getMoolreConfig();
 
       if (Boolean(tx.is_test) && Boolean(billingSettings.testMode)) {
-        // In explicit sandbox mode, accept any 4-6 digit OTP
         if (otpCode.length < 4) {
           return json({ error: { message: 'Please enter a valid OTP code.' } }, 400);
         }
 
-        const now = new Date().toISOString();
-        await admin.from('payment_transactions').update({ status: 'paid', updated_at: now }).eq('id', tx.id);
-        await admin.from('church_subscriptions').upsert(
-          {
-            church_name: tx.church_name,
-            church_id: tx.church_id,
-            period: tx.period,
-            amount: tx.amount,
-            status: 'paid',
-            is_test: true,
-            paid_at: now,
-            payment_reference: externalRef,
-            updated_at: now,
-          },
-          { onConflict: 'church_name,period' }
+        await markTransactionPaid(
+          tx,
+          externalRef,
+          { simulated: true, otpVerified: true },
+          session.user_name || session.user_email || 'Church Admin',
         );
-
-        await admin.from('audit_logs').insert({
-          actor: session.user_name || session.user_email || 'Church Admin',
-          action: `Subscription paid for ${tx.church_name} (${tx.period}) via Mobile Money OTP (GH₵ ${tx.amount})`,
-          category: 'Finance',
-          icon: 'payments',
-        });
 
         return json({ success: true, status: 'paid', message: 'OTP verified. Payment confirmed!' });
       }
 
-      if (!apiKey || !apiUser) {
-        return json({ error: { message: 'Live Mobile Money credentials are not configured.' } }, 503);
+      if (!moolreCfg.publicKey || !moolreCfg.apiUser || !moolreCfg.accountNumber) {
+        return json({ error: { message: 'Live Moolre credentials are not configured.' } }, 503);
       }
 
-      // Forward OTP to Moolre
+      // Forward OTP to Moolre /open/transact/payment using X-API-USER + X-API-PUBKEY
       try {
-        const mRes = await fetch('https://api.moolre.com/open/transact/payment', {
+        const { channelCode } = normalizeNetworkChannel(network || tx.channel || 'MTN');
+        const phoneCheck = phone ? validateGhanaPhone(phone) : null;
+        const otpPayload = buildMoolreInitiatePayload({
+          accountNumber: moolreCfg.accountNumber,
+          channelCode,
+          payer: phoneCheck?.valid ? phoneCheck.formatted : '',
+          amount: Number(tx.amount),
+          externalRef,
+          reference: `CEKB Subscription - ${tx.church_name} (${tx.period})`,
+          otpCode,
+          sessionId: sessionId || tx.session_id || undefined,
+        });
+        if (!otpPayload.payer) delete otpPayload.payer;
+
+        const mRes = await fetch(`${MOOLRE_API_BASE}/open/transact/payment`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-API-USER': apiUser,
-            'X-API-KEY': apiKey,
-          },
-          body: JSON.stringify({
-            externalref: externalRef,
-            otpcode: otpCode,
-            sessionid: sessionId || tx.session_id,
-          }),
+          headers: buildMoolreCollectionHeaders(moolreCfg),
+          body: JSON.stringify(otpPayload),
+          signal: AbortSignal.timeout(20000),
         });
         const mData = await mRes.json().catch(() => null);
 
-        if (mData?.status === 1 || mData?.data?.txstatus === 1) {
-          const now = new Date().toISOString();
-          await admin.from('payment_transactions').update({ status: 'paid', raw_response: mData, updated_at: now }).eq('id', tx.id);
-          await admin.from('church_subscriptions').upsert(
-            {
-              church_name: tx.church_name,
-              church_id: tx.church_id,
-              period: tx.period,
-              amount: tx.amount,
-              status: 'paid',
-              is_test: Boolean(tx.is_test),
-              paid_at: now,
-              payment_reference: externalRef,
-              updated_at: now,
-            },
-            { onConflict: 'church_name,period' }
+        const state = parseMoolreTxStatus(mData);
+        if (state === 'paid') {
+          await markTransactionPaid(
+            tx,
+            externalRef,
+            mData,
+            session.user_name || session.user_email || 'Church Admin',
           );
-
           return json({ success: true, status: 'paid' });
         }
 
+        // OTP accepted and USSD prompt triggered -> caller should poll status
+        if (mRes.ok && Number(mData?.status) === 1) {
+          await admin
+            .from('payment_transactions')
+            .update({ raw_response: mData, updated_at: new Date().toISOString() })
+            .eq('id', tx.id);
+          return json({
+            success: true,
+            status: 'pending',
+            message: mData?.message || 'OTP verified! Please approve the mobile money prompt on your phone.',
+          });
+        }
+
         return json({ success: false, error: { message: mData?.message || 'OTP verification failed. Please try again.' } });
-      } catch (err: any) {
+      } catch {
         return json({ error: { message: 'Could not contact payment provider.' } }, 502);
       }
     }
@@ -548,86 +559,56 @@ Deno.serve(async (req) => {
       }
 
       const billingSettings = await getBillingSettings();
-      const apiKey = Deno.env.get('MOOLRE_API_KEY')?.trim();
-      const apiUser = Deno.env.get('MOOLRE_API_USER')?.trim();
+      const moolreCfg = getMoolreConfig();
 
       // Only auto-approve simulated transactions when Sandbox/Test Mode is explicitly enabled
       if (Boolean(tx.is_test) && Boolean(billingSettings.testMode)) {
         const createdMs = new Date(tx.created_at).getTime();
         if (Date.now() - createdMs > 3000) {
-          const now = new Date().toISOString();
-          await admin.from('payment_transactions').update({ status: 'paid', updated_at: now }).eq('id', tx.id);
-          await admin.from('church_subscriptions').upsert(
-            {
-              church_name: tx.church_name,
-              church_id: tx.church_id,
-              period: tx.period,
-              amount: tx.amount,
-              status: 'paid',
-              is_test: true,
-              paid_at: now,
-              payment_reference: externalRef,
-              updated_at: now,
-            },
-            { onConflict: 'church_name,period' }
+          await markTransactionPaid(
+            tx,
+            externalRef,
+            { simulated: true, promptApproved: true },
+            session.user_name || session.user_email || 'Church Admin',
           );
-
-          await admin.from('audit_logs').insert({
-            actor: session.user_name || session.user_email || 'Church Admin',
-            action: `Subscription paid for ${tx.church_name} (${tx.period}) via Mobile Money prompt (GH₵ ${tx.amount})`,
-            category: 'Finance',
-            icon: 'payments',
-          });
-
           return json({ success: true, status: 'paid', period: tx.period, churchName: tx.church_name });
         }
         return json({ success: true, status: 'pending' });
       }
 
-      if (!apiKey || !apiUser) {
-        return json({ error: { message: 'Live Mobile Money credentials are not configured.' } }, 503);
+      if (!moolreCfg.publicKey || !moolreCfg.apiUser || !moolreCfg.accountNumber) {
+        return json({ error: { message: 'Live Moolre credentials are not configured.' } }, 503);
       }
 
-      // Check Moolre status API
+      // Check Moolre status API using X-API-USER + X-API-PUBKEY
       try {
-        const sRes = await fetch('https://api.moolre.com/open/transact/status', {
+        const sRes = await fetch(`${MOOLRE_API_BASE}/open/transact/status`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-API-USER': apiUser,
-            'X-API-KEY': apiKey,
-          },
-          body: JSON.stringify({ externalref: externalRef }),
+          headers: buildMoolreCollectionHeaders(moolreCfg),
+          body: JSON.stringify(buildMoolreStatusPayload(externalRef, moolreCfg.accountNumber)),
+          signal: AbortSignal.timeout(15000),
         });
         const sData = await sRes.json().catch(() => null);
-        const txStatus = Number(sData?.data?.txstatus ?? sData?.status);
+        const state = parseMoolreTxStatus(sData);
 
-        if (txStatus === 1) {
-          const now = new Date().toISOString();
-          await admin.from('payment_transactions').update({ status: 'paid', raw_response: sData, updated_at: now }).eq('id', tx.id);
-          await admin.from('church_subscriptions').upsert(
-            {
-              church_name: tx.church_name,
-              church_id: tx.church_id,
-              period: tx.period,
-              amount: tx.amount,
-              status: 'paid',
-              is_test: Boolean(tx.is_test),
-              paid_at: now,
-              payment_reference: externalRef,
-              updated_at: now,
-            },
-            { onConflict: 'church_name,period' }
+        if (state === 'paid') {
+          await markTransactionPaid(
+            tx,
+            externalRef,
+            sData,
+            session.user_name || session.user_email || 'Church Admin',
           );
-
           return json({ success: true, status: 'paid', period: tx.period, churchName: tx.church_name });
-        } else if (txStatus === 2) {
-          await admin.from('payment_transactions').update({ status: 'failed', raw_response: sData, updated_at: new Date().toISOString() }).eq('id', tx.id);
+        } else if (state === 'failed') {
+          await admin
+            .from('payment_transactions')
+            .update({ status: 'failed', raw_response: sData, updated_at: new Date().toISOString() })
+            .eq('id', tx.id);
           return json({ success: true, status: 'failed', error: 'Payment was declined or timed out.' });
         }
 
         return json({ success: true, status: 'pending' });
-      } catch (err: any) {
+      } catch {
         return json({ success: true, status: tx.status });
       }
     }
