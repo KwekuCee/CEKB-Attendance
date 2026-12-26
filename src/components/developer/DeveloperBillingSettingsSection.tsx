@@ -13,7 +13,7 @@ interface CredentialsStatus {
   hasMoolreSmsKey?: boolean;
   hasResendKey?: boolean;
   hasResendFrom?: boolean;
-  smsProvider?: 'moolre' | 'mnotify' | 'unconfigured';
+  smsProvider?: 'moolre' | 'unconfigured';
 }
 
 interface DeveloperBillingSettingsCardProps {

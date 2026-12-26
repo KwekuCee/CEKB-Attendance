@@ -48,10 +48,12 @@ export function safeSmsConfig(value: unknown) {
     ? value as Record<string, unknown>
     : {};
   return {
-    provider: 'Mnotify',
+    provider: 'Moolre',
     senderId: typeof config.senderId === 'string' ? config.senderId.slice(0, 11) : '',
     enabled: config.enabled === true,
-    apiKeyConfigured: !!Deno.env.get('MNOTIFY_API_KEY')?.trim(),
+    apiKeyConfigured: Boolean(
+      Deno.env.get('MOOLRE_SMS_API_KEY')?.trim() || Deno.env.get('MOOLRE_VAS_KEY')?.trim(),
+    ),
   };
 }
 

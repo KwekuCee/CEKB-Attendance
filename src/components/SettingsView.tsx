@@ -1480,7 +1480,7 @@ function AdminSmsUpdates({ user }: { user: UserProfile | AuthSessionUser }) {
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {result && (
         <p role="status" className="rounded-xl bg-muted/60 p-3 text-sm">
-          mNotify accepted {result.accepted || 0}; failed {result.failed || 0}; skipped without a valid phone {result.skippedNoPhone || 0}. Credits used: {result.creditsUsed || 0}.
+          Moolre accepted {result.accepted || 0}; failed {result.failed || 0}; skipped without a valid phone {result.skippedNoPhone || 0}. Credits used: {result.creditsUsed || 0}.
           {result.creditsLeft !== null && result.creditsLeft !== undefined ? ` Credits left: ${result.creditsLeft}.` : ''}
           {result.warning ? ` ${result.warning}` : ''}
           {result.error ? ` ${result.error}` : ''}
@@ -1611,8 +1611,8 @@ function SenderSmsWorkspace() {
         setError(result?.error?.message || 'Could not submit the Sender ID request.');
       } else {
         setNotice(result.providerAccepted
-          ? `Sender ID submitted to mNotify. Admin alert: ${result.alertStatus}.`
-          : `Your request was saved, but mNotify submission failed. ${result.senderId?.submission_error || ''} Admin alert: ${result.alertStatus}.`);
+          ? `Sender ID submitted to Moolre. Admin alert: ${result.alertStatus}.`
+          : `Your request was saved, but Moolre submission failed. ${result.senderId?.submission_error || ''} Admin alert: ${result.alertStatus}.`);
         setEditingId('');
         setSenderName('');
         setPurpose('');
@@ -1630,7 +1630,7 @@ function SenderSmsWorkspace() {
     setError('');
     const result = await rawPortal({ action: 'mnotifyUser', op: 'refreshSenderId', id });
     if (result?.success) {
-      setNotice(result.pending ? 'mNotify still reports this Sender ID as pending.' : `Sender ID status: ${result.status}.`);
+      setNotice(result.pending ? 'Moolre still reports this Sender ID as pending.' : `Sender ID status: ${result.status}.`);
       await load();
     } else setError(result?.error?.message || 'Could not refresh approval status.');
     setBusy(false);
@@ -1661,7 +1661,7 @@ function SenderSmsWorkspace() {
         pendingSend.current = null;
         setNotice(result.duplicate
           ? `This send request was already submitted and was not sent twice. Current campaign status: ${result.status}.`
-          : `mNotify accepted ${result.accepted} message(s), failed ${result.failed}. Actual credits used: ${result.creditsUsed}. Delivery receipts may update after sending.`);
+          : `Moolre accepted ${result.accepted} message(s), failed ${result.failed}. Actual credits used: ${result.creditsUsed}. Delivery receipts may update after sending.`);
         setMessage('');
         setRecipients('');
         setPicked(new Set());
@@ -1784,7 +1784,7 @@ function SenderSmsWorkspace() {
       {verifiedSenders.length > 0 && (
         <>
           <div className="rounded-xl border border-primary/20 bg-primary/5 p-3 text-sm">
-            Select your approved Sender ID on the SMS form. Sender IDs may be up to 11 characters. GSM-7 messages use 160 characters per first page and 153 per additional page; Unicode uses 70/67. Do not send spam or content against mNotify terms.
+            Select your approved Sender ID on the SMS form. Sender IDs may be up to 11 characters. GSM-7 messages use 160 characters per first page and 153 per additional page; Unicode uses 70/67. Do not send spam or content against Moolre terms.
           </div>
           <form onSubmit={sendSms} className="space-y-3">
             <h3 className="font-semibold">Send an SMS</h3>

@@ -2488,7 +2488,7 @@ function SmsHub({ a, act, sendAdminSms, mnotifyData, refreshMnotify }: any) {
             SMS Gateway & Telemetry Configuration
           </h2>
           <p className="text-xs text-muted-foreground mt-1 max-w-2xl">
-            Configure an approved mNotify sender ID and send platform updates only to verified Church Admin accounts. The mNotify API key is kept server-side.
+            Configure an approved Moolre sender ID and send platform updates only to verified Church Admin accounts. The Moolre SMS API key is kept server-side.
           </p>
         </div>
         <Badge variant={cfg.enabled ? 'primary' : 'neutral'}>
@@ -2498,7 +2498,7 @@ function SmsHub({ a, act, sendAdminSms, mnotifyData, refreshMnotify }: any) {
 
       <div className="grid lg:grid-cols-2 gap-6">
         {/* Gateway settings */}
-        <Card title="mNotify sender configuration" subtitle="Only use a sender ID approved in your mNotify account.">
+        <Card title="Moolre sender configuration" subtitle="Only use a sender ID approved in your Moolre account.">
           <div className="space-y-3">
             <label className="block space-y-1">
               <span className="text-xs font-semibold">Approved Sender ID (1–11 letters or numbers)</span>
@@ -2513,7 +2513,7 @@ function SmsHub({ a, act, sendAdminSms, mnotifyData, refreshMnotify }: any) {
               />
             </label>
             <p className="text-xs text-muted-foreground">
-              mNotify API key: {a.smsConfig?.apiKeyConfigured ? 'configured as a server secret' : 'not configured — add MNOTIFY_API_KEY in Lovable Secrets'}.
+              Moolre SMS API key: {a.smsConfig?.apiKeyConfigured ? 'configured as a server secret' : 'not configured — add MOOLRE_SMS_API_KEY in Supabase Edge Function Secrets'}.
             </p>
 
             <div className="pt-2 border-t border-border">
@@ -2549,7 +2549,7 @@ function SmsHub({ a, act, sendAdminSms, mnotifyData, refreshMnotify }: any) {
                 className="w-full rounded-xl border border-input bg-background px-4 py-2 text-sm"
               />
               <span className="text-xs text-muted-foreground block text-right">
-                {testMsg.length}/1,000 characters · mNotify reports actual credits used after sending
+                {testMsg.length}/1,000 characters · Moolre reports actual credits used after sending
               </span>
             </label>
             <Button type="submit" disabled={testBusy || !testMsg.trim() || !cfg.enabled} className="w-full">
@@ -2560,7 +2560,7 @@ function SmsHub({ a, act, sendAdminSms, mnotifyData, refreshMnotify }: any) {
           {sendError && <p role="alert" className="mt-3 text-sm text-destructive">{sendError}</p>}
           {sendResult && (
             <p role="status" className="mt-3 rounded-xl bg-muted/60 p-3 text-sm">
-              mNotify accepted {sendResult.accepted || 0}; failed {sendResult.failed || 0}; skipped without a valid phone {sendResult.skippedNoPhone || 0}. Credits used: {sendResult.creditsUsed || 0}.
+              Moolre accepted {sendResult.accepted || 0}; failed {sendResult.failed || 0}; skipped without a valid phone {sendResult.skippedNoPhone || 0}. Credits used: {sendResult.creditsUsed || 0}.
               {sendResult.creditsLeft !== null && sendResult.creditsLeft !== undefined ? ` Credits left: ${sendResult.creditsLeft}.` : ''}
               {sendResult.warning ? ` ${sendResult.warning}` : ''}
               {sendResult.error ? ` ${sendResult.error}` : ''}
@@ -2571,19 +2571,19 @@ function SmsHub({ a, act, sendAdminSms, mnotifyData, refreshMnotify }: any) {
       </div>
 
       <Card
-        title="Sender ID oversight, approvals & mNotify balance"
+        title="Sender ID oversight, approvals & Moolre balance"
         subtitle="Review sender ID purposes and statuses, reconcile campaign delivery, and manage the configured alert destination and credit estimate."
         right={
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" onClick={() => void refreshMnotify()}>Refresh dashboard</Button>
-            <Button variant="secondary" onClick={() => void act({ op: 'refreshAllMnotify' }, 'mNotify statuses refreshed')}>Poll pending statuses</Button>
-            <Button variant="secondary" onClick={() => void act({ op: 'getMnotifyBalance' }, 'mNotify balance refreshed')}>Check live balance</Button>
+            <Button variant="secondary" onClick={() => void act({ op: 'refreshAllMnotify' }, 'Moolre statuses refreshed')}>Poll pending statuses</Button>
+            <Button variant="secondary" onClick={() => void act({ op: 'getMnotifyBalance' }, 'Moolre balance refreshed')}>Check live balance</Button>
           </div>
         }
       >
         <div className="grid gap-3 sm:grid-cols-3 mb-5">
           <Tile
-            label="mNotify SMS balance"
+            label="Moolre SMS balance"
             value={mnotifyData?.balance ?? 'Unavailable'}
             hint={mnotifyData?.balanceError || (mnotifyData?.config?.balanceCheckedAt ? `Checked ${new Date(mnotifyData.config.balanceCheckedAt).toLocaleString()}` : 'Credits incl. bonus')}
           />
@@ -2594,7 +2594,7 @@ function SmsHub({ a, act, sendAdminSms, mnotifyData, refreshMnotify }: any) {
           className="grid gap-3 md:grid-cols-4 items-end rounded-xl border border-border p-4 mb-5"
           onSubmit={(event) => {
             event.preventDefault();
-            void act({ op: 'saveMnotifyManagement', config: managementConfig }, 'mNotify settings saved');
+            void act({ op: 'saveMnotifyManagement', config: managementConfig }, 'Moolre settings saved');
           }}
         >
           <label className="space-y-1 text-xs">
@@ -2622,19 +2622,19 @@ function SmsHub({ a, act, sendAdminSms, mnotifyData, refreshMnotify }: any) {
           <div>
             <h3 className="font-semibold mb-2">Sender IDs</h3>
             <p className="mb-2 text-xs text-muted-foreground">
-              Delete removes a request from this portal and hides it from users. It does not cancel the Sender ID registration in mNotify.
+              Delete removes a request from this portal and hides it from users. It does not cancel the Sender ID registration in Moolre.
             </p>
             <Table
               head={['Sender ID', 'Purpose', 'Status', 'Submitted', 'Actions']}
               empty="No Sender ID requests have been submitted."
               rows={(mnotifyData?.senderIds || []).map((item: any) => [
                 <span><strong>{item.sender_name}</strong>{item.review_required && <Badge variant="warning">Review flagged</Badge>}</span>,
-                <div className="max-w-xs whitespace-normal">{item.purpose}{item.submission_response && <details className="mt-1"><summary className="cursor-pointer text-xs">mNotify response</summary><pre className="mt-1 max-w-sm overflow-auto whitespace-pre-wrap text-[10px]">{JSON.stringify(item.submission_response, null, 2)}</pre></details>}</div>,
+                <div className="max-w-xs whitespace-normal">{item.purpose}{item.submission_response && <details className="mt-1"><summary className="cursor-pointer text-xs">Moolre response</summary><pre className="mt-1 max-w-sm overflow-auto whitespace-pre-wrap text-[10px]">{JSON.stringify(item.submission_response, null, 2)}</pre></details>}</div>,
                 <Badge ok={item.status === 'verified'}>{item.status}</Badge>,
                 when(item.submitted_to_mnotify_at || item.created_at),
                 <div className="flex flex-wrap gap-1">
                   {item.submission_status === 'failed' && <Button variant="secondary" className="px-2 py-1 text-xs" onClick={() => void act({ op: 'retrySenderId', id: item.id }, 'Sender ID registration retried')}>Retry submit</Button>}
-                  {['submitted', 'pending'].includes(item.status) && <Button variant="secondary" className="px-2 py-1 text-xs" onClick={() => void act({ op: 'refreshSenderId', id: item.id }, 'Sender ID status refreshed')}>Check mNotify</Button>}
+                  {['submitted', 'pending'].includes(item.status) && <Button variant="secondary" className="px-2 py-1 text-xs" onClick={() => void act({ op: 'refreshSenderId', id: item.id }, 'Sender ID status refreshed')}>Check Moolre</Button>}
                   {item.status !== 'verified' && <Button variant="primary" className="px-2 py-1 text-xs" onClick={() => void act({ op: 'reviewSenderId', id: item.id, status: 'verified' }, 'Sender ID marked verified')}>Mark verified</Button>}
                   {!['rejected', 'verified'].includes(item.status) && <Button variant="secondary" className="px-2 py-1 text-xs" onClick={() => setRejectSenderTarget(item)}>Reject</Button>}
                   {(mnotifyData?.alerts || []).some((alert: any) => alert.sender_id_request_id === item.id && alert.status === 'failed') && <Button variant="secondary" className="px-2 py-1 text-xs" onClick={() => void act({ op: 'retrySenderAlert', id: item.id }, 'Admin alert retried')}>Retry alert</Button>}
@@ -2855,7 +2855,7 @@ function SmsHub({ a, act, sendAdminSms, mnotifyData, refreshMnotify }: any) {
       <ActionDialog
         open={Boolean(deleteSenderTarget)}
         title="Remove Sender ID"
-        message={`Remove ${deleteSenderTarget?.sender_name || ''} from this portal? Its registration in mNotify will remain active.`}
+        message={`Remove ${deleteSenderTarget?.sender_name || ''} from this portal? Its registration in Moolre will remain active.`}
         confirmLabel="Remove from Portal"
         tone="destructive"
         busy={deletingSenderId !== null}
@@ -2867,7 +2867,7 @@ function SmsHub({ a, act, sendAdminSms, mnotifyData, refreshMnotify }: any) {
           setDeletingSenderId(target.id);
           void act(
             { op: 'deleteSenderId', id: target.id },
-            `Sender ID ${target.sender_name} removed from the portal. Its mNotify registration remains active.`,
+            `Sender ID ${target.sender_name} removed from the portal. Its Moolre registration remains active.`,
           ).finally(() => setDeletingSenderId(null));
         }}
       />

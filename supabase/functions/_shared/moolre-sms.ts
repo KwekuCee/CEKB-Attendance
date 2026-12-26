@@ -1,11 +1,13 @@
 // Official Moolre SMS API client (server-side Edge Functions only).
 // Uses X-API-VASKEY header via MOOLRE_SMS_API_KEY (or MOOLRE_VAS_KEY).
 // Endpoints:
-//   - Send SMS:        POST https://api.moolre.com/open/sms/send   (type: 1)
-//   - SMS Balance:     POST https://api.moolre.com/open/sms/status (type: 2)
-//   - List Sender IDs: POST https://api.moolre.com/open/sms/status (type: 7)
+//   - Send SMS:         POST https://api.moolre.com/open/sms/send   (type: 1)
+//   - Create Sender ID: POST https://api.moolre.com/open/sms/query  (type: 3)
+//   - SMS Balance:      POST https://api.moolre.com/open/sms/status (type: 2)
+//   - List Sender IDs:  POST https://api.moolre.com/open/sms/status (type: 7)
 
 export const MOOLRE_SMS_SEND_URL = 'https://api.moolre.com/open/sms/send';
+export const MOOLRE_SMS_QUERY_URL = 'https://api.moolre.com/open/sms/query';
 export const MOOLRE_SMS_STATUS_URL = 'https://api.moolre.com/open/sms/status';
 const MOOLRE_SMS_BATCH_SIZE = 100;
 
@@ -291,3 +293,99 @@ export async function getMoolreSenderIdStatus(
     return { ok: false, payload: null, error: 'Could not connect to Moolre SMS API.' };
   }
 }
+
+/**
+ * Submit a new Sender ID to Moolre (`POST /open/sms/query` with `{ type: 3, senderids: [{ senderid }] }`).
+ */
+export async function registerMoolreSenderId(
+  senderName: string,
+  options: { vasKey?: string; fetchImpl?: typeof fetch } = {},
+): Promise<MoolreSmsApiResult> {
+  const vasKey = getMoolreSmsKey(options.vasKey);
+  const fetchImpl = options.fetchImpl || fetch;
+
+  if (!vasKey) {
+    return {
+      ok: false,
+      payload: null,
+      error: 'MOOLRE_SMS_API_KEY is not configured in Supabase Edge Function Secrets.',
+    };
+  }
+
+  const cleanSender = String(senderName || '').trim().replace(/\s+/g, ' ');
+  if (!cleanSender || cleanSender.length > 11) {
+    return {
+      ok: false,
+      payload: null,
+      error: 'Sender ID must be between 1 and 11 characters.',
+    };
+  }
+  if (/^\d+$/.test(cleanSender.replace(/\s+/g, ''))) {
+    return {
+      ok: false,
+      payload: null,
+      error: 'Moolre Sender IDs cannot contain numbers only.',
+    };
+  }
+
+  try {
+    const response = await fetchImpl(MOOLRE_SMS_QUERY_URL, {
+      method: 'POST',
+      headers: buildMoolreSmsHeaders(vasKey),
+      body: JSON.stringify({
+        type: 3,
+        senderids: [{ senderid: cleanSender }],
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const payload = (await response.json().catch(() => null)) as Record<string, any> | null;
+    const code = String(payload?.code || '').toUpperCase();
+    const message = typeof payload?.message === 'string' ? payload.message.trim().slice(0, 240) : '';
+
+    if (response.ok && (Number(payload?.status) === 1 || code === 'ASMQ12')) {
+      return {
+        ok: true,
+        payload: {
+          status: 'success',
+          provider: 'moolre',
+          code: code || null,
+          message: message || 'Sender ID submitted to Moolre.',
+          summary: {
+            sender_name: cleanSender,
+            status: 'Pending',
+          },
+          raw: payload,
+        },
+        error: null,
+      };
+    }
+
+    // If Moolre reports the Sender ID already exists, fetch its current status from Moolre.
+    if (/exist|duplicate|already/i.test(message)) {
+      const existing = await getMoolreSenderIdStatus(cleanSender, { vasKey, fetchImpl });
+      if (existing.ok && existing.payload?.summary?.matched) {
+        return existing;
+      }
+    }
+
+    return {
+      ok: false,
+      payload: {
+        provider: 'moolre',
+        code: code || null,
+        message: message || null,
+        raw: payload,
+      },
+      error:
+        message ||
+        `Moolre Sender ID submission failed (HTTP ${response.status}${code ? `, code ${code}` : ''}).`,
+    };
+  } catch {
+    return {
+      ok: false,
+      payload: null,
+      error: 'Could not connect to Moolre SMS API.',
+    };
+  }
+}
+

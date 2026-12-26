@@ -17,6 +17,7 @@ import {
   formatMoolreSmsRecipient,
   getMoolreSenderIdStatus,
   getMoolreSmsBalance,
+  registerMoolreSenderId,
   sendMoolreSms,
 } from '../supabase/functions/_shared/moolre-sms.ts';
 import {
@@ -144,6 +145,58 @@ test('Moolre SMS API sends X-API-VASKEY, formats 233 recipients, and checks bala
   const sid = await getMoolreSenderIdStatus('CEKBGroup', { vasKey: 'vas_test_key', fetchImpl: mockFetch });
   assert.equal(sid.ok, true);
   assert.equal(sid.payload?.summary?.status, 'Approved');
+});
+
+test('Moolre Create Sender ID submits POST /open/sms/query type 3 and removes legacy mNotify fallback', async () => {
+  const calls: Array<{ url: string; headers: Record<string, string>; body: any }> = [];
+  const mockFetch = (async (url: string | URL, init?: RequestInit) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : null;
+    calls.push({ url: String(url), headers: (init?.headers || {}) as Record<string, string>, body });
+    if (String(url).endsWith('/open/sms/query')) {
+      return new Response(
+        JSON.stringify({ status: 1, code: 'ASMQ12', message: 'Sender IDs Created Successfully.' }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response(JSON.stringify({ status: 1, data: [] }), { status: 200 });
+  }) as typeof fetch;
+
+  const created = await registerMoolreSenderId('GCYC MKC', {
+    vasKey: 'vas_test_key',
+    fetchImpl: mockFetch,
+  });
+  assert.equal(created.ok, true);
+  assert.equal(created.payload?.provider, 'moolre');
+  assert.equal(created.payload?.summary?.status, 'Pending');
+  assert.equal(calls[0].url, 'https://api.moolre.com/open/sms/query');
+  assert.equal(calls[0].headers['X-API-VASKEY'], 'vas_test_key');
+  assert.deepEqual(calls[0].body, {
+    type: 3,
+    senderids: [{ senderid: 'GCYC MKC' }],
+  });
+
+  const denied = await registerMoolreSenderId('GCYC MKC', {
+    vasKey: 'vas_test_key',
+    fetchImpl: (async () =>
+      new Response(
+        JSON.stringify({
+          status: 0,
+          code: 'ASMQ09',
+          message: 'You do not have permission to approve Sender IDs.',
+        }),
+        { status: 400, headers: { 'Content-Type': 'application/json' } },
+      )) as typeof fetch,
+  });
+  assert.equal(denied.ok, false);
+  assert.match(denied.error || '', /permission/i);
+
+  const numericOnly = await registerMoolreSenderId('12345', { vasKey: 'vas_test_key', fetchImpl: mockFetch });
+  assert.equal(numericOnly.ok, false);
+
+  const smsGatewaySrc = fs.readFileSync(path.resolve('supabase/functions/_shared/mnotify.ts'), 'utf8');
+  assert.equal(smsGatewaySrc.includes('api.mnotify.com'), false, 'Legacy api.mnotify.com URL must be removed');
+  assert.equal(smsGatewaySrc.includes('MNOTIFY_API_KEY'), false, 'Legacy MNOTIFY_API_KEY fallback must be removed');
+  assert.match(smsGatewaySrc, /registerMoolreSenderId/);
 });
 
 test('Resend mailer supports RESEND_API_KEY, preserves RESEND_FROM_EMAIL display name, sanitizes headers, and checks health', async () => {
