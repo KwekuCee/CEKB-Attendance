@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { Member, ViewType, Leader, ChurchBranch } from '../types';
 import { useToast } from '../context/ToastContext';
 import { FOUNDATION_SCHOOL_CLASSES, STANDARD_SERVICE_TYPES, parseFoundationClassNumber } from '../data/constants';
+import { rawPortal } from '../lib/rawPortal';
+import { generateMemberId } from '../utils/idUtils';
 
 interface NewRegistrationProps {
   members: Member[];
@@ -63,11 +65,12 @@ export const NewRegistration: React.FC<NewRegistrationProps> = ({
     setChurch(ldr.church);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
 
-    if (authCode.trim().toUpperCase() !== 'YOM26') {
+    const codeCheck = await rawPortal({ action: 'verifyRegistrationCode', code: authCode.trim() });
+    if (!codeCheck?.valid) {
       const errMsg = 'Invalid Authentication Code! Please enter a valid security code.';
       setAuthError(errMsg);
       toast.showError('Authentication Failed', 'Invalid security code entered.');
@@ -85,7 +88,7 @@ export const NewRegistration: React.FC<NewRegistrationProps> = ({
 
     const foundationClassNum = parseFoundationClassNumber(foundationClass);
 
-    const newId = `CE-${Math.floor(2000 + Math.random() * 8000)}`;
+    const newId = generateMemberId('CE');
     const initials = (fullName || 'Member')
       .split(' ')
       .filter(Boolean)

@@ -3,6 +3,7 @@ import type { AuthSessionUser } from '../types';
 import { Member, RoleType, ViewType, ChurchBranch, Leader, AttendanceRecord } from '../types';
 import { MemberPhoto } from './MemberPhoto';
 import { EditRecordModal, ConfirmDeleteDialog } from './EditRecordModal';
+import { ActionDialog } from './ActionDialog';
 import { getGroupNamesForLeader, findLeaderByName } from '../utils/analyticsUtils';
 import { csvQ } from '../utils/csvSafe';
 import { isFirstTimer } from '../utils/memberStatus';
@@ -46,15 +47,20 @@ export const MemberDatabase: React.FC<MemberDatabaseProps> = ({
   const [editingMember, setEditingMember] = useState<Member | null>(null);
   const [deletingMember, setDeletingMember] = useState<Member | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const toggleSel = (id: string) => setSelectedIds(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const bulkUpdate = (patch: (m: Member) => Member) => {
     members.filter(m => selectedIds.has(m.id)).forEach(m => onUpdateMember?.(patch(m)));
     setSelectedIds(new Set());
   };
   const bulkDelete = () => {
-    if (!window.confirm(`Delete ${selectedIds.size} selected member(s)? This cannot be undone.`)) return;
+    if (selectedIds.size === 0) return;
+    setConfirmBulkDelete(true);
+  };
+  const executeBulkDelete = () => {
     selectedIds.forEach(id => onDeleteMember?.(id));
     setSelectedIds(new Set());
+    setConfirmBulkDelete(false);
   };
   const itemsPerPage = 8;
 
@@ -717,6 +723,16 @@ export const MemberDatabase: React.FC<MemberDatabaseProps> = ({
           }}
         />
       )}
+
+      <ActionDialog
+        open={confirmBulkDelete}
+        title="Delete Selected Members"
+        message={`Delete ${selectedIds.size} selected member(s)? This permanently removes their records and cannot be undone.`}
+        confirmLabel="Delete Members"
+        tone="destructive"
+        onCancel={() => setConfirmBulkDelete(false)}
+        onConfirm={executeBulkDelete}
+      />
     </div>
   );
 };

@@ -95,13 +95,9 @@ Deno.serve(async (req) => {
 
       if (!emailSent) console.warn('Reset email not sent:', sendResult.error);
 
-
       return json({
         success: true,
-        emailSent,
-        message: emailSent
-          ? 'A reset link has been sent to your email. It expires in one hour.'
-          : 'We could not send the email right now. Please try again in a few minutes.',
+        message: 'If that email belongs to an account, a reset link has been sent to it.',
       });
     }
 

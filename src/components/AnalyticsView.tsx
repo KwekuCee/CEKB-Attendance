@@ -6,6 +6,7 @@ import { csvQ } from '../utils/csvSafe';
 import { isFirstTimer } from '../utils/memberStatus';
 import { BranchGoalsComparison } from './BranchGoalsComparison';
 import { LeaderFamilyTree } from './LeaderFamilyTree';
+import { RetentionAnalyticsPanel } from './RetentionAnalyticsPanel';
 
 interface AnalyticsViewProps {
   user?: {
@@ -121,15 +122,26 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     return Array.from(countByType.entries()).sort((a, b) => b[1] - a[1]);
   }, [filteredMembers, leaders]);
 
-  const scopedLeaderTree = useMemo(() => {
-    const scopedLeaders = isSuperadmin
-      ? (selectedBranch === 'All' ? leaders : leaders.filter(l => l.church === selectedBranch))
-      : leaders.filter(l => (l.church || '').toLowerCase() === targetChurchLower);
-    const scopedAtt = isSuperadmin
-      ? (selectedBranch === 'All' ? attendanceRecords : attendanceRecords.filter(a => a.church === selectedBranch))
-      : attendanceRecords.filter(a => (a.church || '').toLowerCase() === targetChurchLower);
-    return buildLeaderAttendanceTree(filteredMembers, scopedLeaders, scopedAtt);
-  }, [filteredMembers, leaders, attendanceRecords, isSuperadmin, selectedBranch, targetChurchLower]);
+  const scopedLeaders = useMemo(
+    () =>
+      isSuperadmin
+        ? (selectedBranch === 'All' ? leaders : leaders.filter(l => l.church === selectedBranch))
+        : leaders.filter(l => (l.church || '').toLowerCase() === targetChurchLower),
+    [leaders, isSuperadmin, selectedBranch, targetChurchLower]
+  );
+
+  const scopedAttendance = useMemo(
+    () =>
+      isSuperadmin
+        ? (selectedBranch === 'All' ? attendanceRecords : attendanceRecords.filter(a => a.church === selectedBranch))
+        : attendanceRecords.filter(a => (a.church || '').toLowerCase() === targetChurchLower),
+    [attendanceRecords, isSuperadmin, selectedBranch, targetChurchLower]
+  );
+
+  const scopedLeaderTree = useMemo(
+    () => buildLeaderAttendanceTree(filteredMembers, scopedLeaders, scopedAttendance),
+    [filteredMembers, scopedLeaders, scopedAttendance]
+  );
 
   // Occupations Map
   const occupationsMap: Record<string, number> = {};
@@ -496,6 +508,14 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         </div>
 
       </div>
+
+      {/* Retention Funnel, 8-Week Punctuality & Churn-Risk Watchlist */}
+      <RetentionAnalyticsPanel
+        members={filteredMembers}
+        attendanceRecords={scopedAttendance}
+        leaders={scopedLeaders}
+        scopeLabel={isSuperadmin ? (selectedBranch === 'All' ? 'all churches' : selectedBranch) : (churchName || 'your branch')}
+      />
 
       {/* Branch Comparison & Monthly Goals */}
       <BranchGoalsComparison

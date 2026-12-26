@@ -5,6 +5,7 @@ import { HierarchyAttendancePanel } from './HierarchyAttendancePanel';
 import { EditRecordModal, ConfirmDeleteDialog } from './EditRecordModal';
 import { ImportDataPanel } from './ImportDataPanel';
 import { fetchEvangelismRecords } from '../lib/evangelism';
+import { rawPortal } from '../lib/rawPortal';
 
 interface GroupOverviewProps {
   churches: ChurchBranch[];
@@ -110,11 +111,12 @@ export const GroupOverview: React.FC<GroupOverviewProps> = ({
     }
   };
 
-  const handleCreateChurch = (e: React.FormEvent) => {
+  const handleCreateChurch = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
 
-    if (authCode.trim().toUpperCase() !== 'YOM26') {
+    const codeCheck = await rawPortal({ action: 'verifyRegistrationCode', code: authCode.trim() });
+    if (!codeCheck?.valid) {
       setFormError('Invalid Authentication Code! Please enter a valid security code.');
       return;
     }

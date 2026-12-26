@@ -1,9 +1,14 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 
-export default defineConfig(() => {
+const DEFAULT_SUPABASE_URL = 'https://ufokdhrlmrztksmyrwpq.supabase.co';
+
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), '');
+  const supabaseTarget = env.VITE_SUPABASE_URL || DEFAULT_SUPABASE_URL;
+
   return {
     plugins: [react(), tailwindcss()],
     resolve: {
@@ -25,7 +30,7 @@ export default defineConfig(() => {
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
       proxy: {
         '/functions/v1': {
-          target: 'https://bouwuqpzplazpwuwyphq.supabase.co',
+          target: supabaseTarget,
           changeOrigin: true,
           secure: false,
         },
@@ -37,7 +42,7 @@ export default defineConfig(() => {
       allowedHosts: true as const,
       proxy: {
         '/functions/v1': {
-          target: 'https://bouwuqpzplazpwuwyphq.supabase.co',
+          target: supabaseTarget,
           changeOrigin: true,
           secure: false,
         },

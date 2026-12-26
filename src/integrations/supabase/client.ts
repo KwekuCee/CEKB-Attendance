@@ -3,15 +3,15 @@ import { createClient } from '@supabase/supabase-js';
 import type { Database } from './types';
 import { brokeredPreviewStorage } from './previewAuthStorage';
 
-const RAW_SUPABASE_URL = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) || (typeof process !== 'undefined' && process.env?.VITE_SUPABASE_URL) || '';
-const RAW_SUPABASE_KEY = (typeof import.meta !== 'undefined' && (import.meta.env?.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env?.VITE_SUPABASE_ANON_KEY)) || (typeof process !== 'undefined' && (process.env?.VITE_SUPABASE_PUBLISHABLE_KEY || process.env?.VITE_SUPABASE_ANON_KEY)) || '';
-const SUPABASE_URL = RAW_SUPABASE_URL || 'https://bouwuqpzplazpwuwyphq.supabase.co';
-const SUPABASE_PUBLISHABLE_KEY = RAW_SUPABASE_KEY || 'placeholder-anon-key';
+import {
+  SUPABASE_DEFAULT_URL,
+  SUPABASE_DEFAULT_PUBLISHABLE_KEY,
+  isOpaqueSupabaseApiKey,
+} from '../../lib/supabaseConfig';
 
-
-function isNewSupabaseApiKey(value?: string): boolean {
-  return Boolean(value && (value.startsWith('sb_publishable_') || value.startsWith('sb_secret_')));
-}
+const SUPABASE_URL = SUPABASE_DEFAULT_URL;
+const SUPABASE_PUBLISHABLE_KEY = SUPABASE_DEFAULT_PUBLISHABLE_KEY || 'placeholder-anon-key';
+const HAS_LIVE_SUPABASE_CONFIG = Boolean(SUPABASE_DEFAULT_URL && SUPABASE_DEFAULT_PUBLISHABLE_KEY);
 
 function createSupabaseFetch(supabaseKey: string): typeof fetch {
   return (input, init) => {
@@ -24,7 +24,7 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
     }
 
     // New Supabase API keys are opaque strings, not bearer JWTs.
-    if (isNewSupabaseApiKey(supabaseKey) && headers.get('Authorization') === `Bearer ${supabaseKey}`) {
+    if (isOpaqueSupabaseApiKey(supabaseKey) && headers.get('Authorization') === `Bearer ${supabaseKey}`) {
       headers.delete('Authorization');
     }
 
@@ -45,11 +45,11 @@ const baseClient = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY
   auth: {
     storage: brokeredPreviewStorage(),
     persistSession: true,
-    autoRefreshToken: Boolean(RAW_SUPABASE_URL && RAW_SUPABASE_KEY),
+    autoRefreshToken: HAS_LIVE_SUPABASE_CONFIG,
   }
 });
 
-if (!RAW_SUPABASE_URL || !RAW_SUPABASE_KEY) {
+if (!HAS_LIVE_SUPABASE_CONFIG) {
   const origInvoke = baseClient.functions.invoke.bind(baseClient.functions);
   (baseClient.functions as any).invoke = async (name: string, options?: { body?: any; headers?: Record<string, string> }) => {
     if (name === 'support-chat') {

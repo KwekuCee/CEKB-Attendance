@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Leader, LeaderType, ViewType, Member } from '../types';
+import { rawPortal } from '../lib/rawPortal';
 
 interface LeaderRegistrationProps {
   leaders: Leader[];
@@ -63,50 +64,54 @@ export const LeaderRegistration: React.FC<LeaderRegistrationProps> = ({
 
 
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
     setAuthError('');
 
-    if (authCode.trim().toUpperCase() !== 'YOM26') {
-      setAuthError('Invalid Authentication Code! Please enter a valid security code.');
-      return;
-    }
-
-    if (!fullName.trim() || !contact.trim() || !cellOrPcfName.trim()) return;
-
-    const parentLeader = leaders.find(l => l.id === parentLeaderId);
-
-    const newLeader: Leader = {
-      id: `LDR-${Math.floor(100 + Math.random() * 900)}`,
-      fullName: fullName.trim(),
-      email: email.trim() || `${fullName.toLowerCase().replace(/\s+/g, '.')}@cekorlebu.org`,
-      contact: contact.trim(),
-      dob: dob || '1995-01-01',
-      location: location.trim() || 'Korle Bu',
-      leaderType,
-      cellOrPcfName: cellOrPcfName.trim(),
-      church,
-      parentLeaderId: parentLeaderId || undefined,
-      parentLeaderName: parentLeader ? parentLeader.fullName : undefined,
-      isAppointed,
-      downstreamCount: 0,
-      promotionStatus: 'None',
-      joinedDate: new Date().toISOString().slice(0, 10),
-      initials: (fullName || 'Leader')
-        .split(' ')
-        .filter(Boolean)
-        .map(n => n[0])
-        .join('')
-        .toUpperCase()
-        .slice(0, 2) || 'LD'
-    };
-
     setIsSubmitting(true);
-    onAddLeader(newLeader);
-    setCreatedLeader(newLeader);
-    setIsSubmitted(true);
-    setIsSubmitting(false);
+    try {
+      const codeCheck = await rawPortal({ action: 'verifyRegistrationCode', code: authCode.trim() });
+      if (!codeCheck?.valid) {
+        setAuthError('Invalid Authentication Code! Please enter a valid security code.');
+        return;
+      }
+
+      if (!fullName.trim() || !contact.trim() || !cellOrPcfName.trim()) return;
+
+      const parentLeader = leaders.find(l => l.id === parentLeaderId);
+
+      const newLeader: Leader = {
+        id: `LDR-${Math.floor(100 + Math.random() * 900)}`,
+        fullName: fullName.trim(),
+        email: email.trim() || `${fullName.toLowerCase().replace(/\s+/g, '.')}@cekorlebu.org`,
+        contact: contact.trim(),
+        dob: dob || '1995-01-01',
+        location: location.trim() || 'Korle Bu',
+        leaderType,
+        cellOrPcfName: cellOrPcfName.trim(),
+        church,
+        parentLeaderId: parentLeaderId || undefined,
+        parentLeaderName: parentLeader ? parentLeader.fullName : undefined,
+        isAppointed,
+        downstreamCount: 0,
+        promotionStatus: 'None',
+        joinedDate: new Date().toISOString().slice(0, 10),
+        initials: (fullName || 'Leader')
+          .split(' ')
+          .filter(Boolean)
+          .map(n => n[0])
+          .join('')
+          .toUpperCase()
+          .slice(0, 2) || 'LD'
+      };
+
+      onAddLeader(newLeader);
+      setCreatedLeader(newLeader);
+      setIsSubmitted(true);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleReset = () => {

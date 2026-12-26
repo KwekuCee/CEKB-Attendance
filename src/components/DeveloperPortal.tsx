@@ -1,11 +1,27 @@
 import { errorText } from '../utils/errorText';
 import React, { useEffect, useMemo, useState, useRef } from 'react';
 import { Button } from './Button';
+import { ActionDialog } from './ActionDialog';
 import { PasswordInput } from './PasswordInput';
 import { ChurchLogo } from './ChurchLogo';
 import { rawPortal } from '../lib/rawPortal';
 import { FEATURES, ROLE_LABELS, FEATURE_ROLES, isFeatureOn, type FeatureMatrix } from '../lib/features';
 import { deleteChurchFromSupabase } from '../lib/supabaseService';
+import {
+  fmt,
+  bytes,
+  when,
+  parseEmailList,
+  Tile,
+  Card,
+  Table,
+  Badge,
+  PagedTable,
+} from './developer/DeveloperPrimitives';
+import { DeveloperLoginView } from './developer/DeveloperLoginView';
+import { RevenueCard } from './developer/DeveloperRevenueSection';
+import { DeveloperBillingSettingsCard } from './developer/DeveloperBillingSettingsSection';
+import { Audit, Health } from './developer/DeveloperAuditHealthSection';
 
 const DEV_TOKEN_KEY = 'cekb_dev_token';
 
@@ -50,13 +66,6 @@ const NAV: { group: string; items: { id: Tab; label: string; icon: string }[] }[
     ],
   },
 ];
-
-const fmt = (n: number) => (n ?? 0).toLocaleString();
-const bytes = (b: number) =>
-  b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`;
-const when = (d?: string | null) => (d ? new Date(d).toLocaleString() : '—');
-const parseEmailList = (value: string) =>
-  Array.from(new Set(value.split(/[\s,;]+/).map((email) => email.trim().toLowerCase()).filter(Boolean)));
 
 export default function DeveloperPortal() {
   const [token, setToken] = useState<string | null>(() => sessionStorage.getItem(DEV_TOKEN_KEY));
@@ -167,47 +176,15 @@ export default function DeveloperPortal() {
 
   if (!token) {
     return (
-      <main className="min-h-screen flex items-center justify-center bg-background p-6">
-        <form
-          onSubmit={login}
-          className="w-full max-w-sm rounded-3xl border border-border bg-card p-8 shadow-xl space-y-5"
-        >
-          <div className="flex items-center gap-3">
-            <ChurchLogo />
-            <div>
-              <p className="text-xs uppercase tracking-widest text-muted-foreground">CEKB Group</p>
-              <h1 className="text-2xl font-headline">Developer Sign In</h1>
-            </div>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Administrative console for platform operations, churches management, approvals, SMS, and database maintenance.
-          </p>
-          <label className="block space-y-1">
-            <span className="text-sm font-semibold">Username</span>
-            <input
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              autoComplete="username"
-              required
-              className="w-full rounded-xl border border-input bg-background px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40"
-            />
-          </label>
-          <label className="block space-y-1">
-            <span className="text-sm font-semibold">Password</span>
-            <PasswordInput
-              value={password}
-              onChange={(e: any) => setPassword(e.target.value)}
-              autoComplete="current-password"
-              required
-              className="w-full rounded-xl border border-input bg-background px-4 py-3 text-sm"
-            />
-          </label>
-          {error && <p className="text-sm text-destructive">{error}</p>}
-          <Button type="submit" disabled={busy} className="w-full">
-            {busy ? 'Signing in…' : 'Sign In to Console'}
-          </Button>
-        </form>
-      </main>
+      <DeveloperLoginView
+        username={username}
+        password={password}
+        error={error}
+        busy={busy}
+        onUsernameChange={setUsername}
+        onPasswordChange={setPassword}
+        onSubmit={login}
+      />
     );
   }
 
@@ -361,61 +338,8 @@ export default function DeveloperPortal() {
 }
 
 /* ========================================================================== */
-/*                               BUILDING BLOCKS                              */
+/*                               CHART PRIMITIVES                             */
 /* ========================================================================== */
-
-function Tile({
-  label,
-  value,
-  hint,
-  featured,
-}: {
-  label: string;
-  value: React.ReactNode;
-  hint?: string;
-  featured?: boolean;
-}) {
-  return (
-    <div
-      className={`rounded-3xl border border-border p-5 shadow-sm transition-all ${
-        featured ? 'bg-primary text-primary-foreground' : 'bg-card'
-      }`}
-    >
-      <p className={`text-xs uppercase tracking-wider ${featured ? 'opacity-80' : 'text-muted-foreground'}`}>
-        {label}
-      </p>
-      <p className="mt-2 text-3xl font-stat tabular-nums">
-        {typeof value === 'number' ? fmt(value) : value}
-      </p>
-      {hint && <p className={`mt-1 text-xs ${featured ? 'opacity-80' : 'text-muted-foreground'}`}>{hint}</p>}
-    </div>
-  );
-}
-
-function Card({
-  title,
-  children,
-  right,
-  subtitle,
-}: {
-  title: string;
-  children: React.ReactNode;
-  right?: React.ReactNode;
-  subtitle?: string;
-}) {
-  return (
-    <section className="rounded-3xl border border-border bg-card p-5 md:p-6 shadow-sm">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-lg font-headline">{title}</h2>
-          {subtitle && <p className="text-xs text-muted-foreground mt-0.5">{subtitle}</p>}
-        </div>
-        {right}
-      </div>
-      {children}
-    </section>
-  );
-}
 
 function SmoothLine({
   series,
@@ -628,267 +552,9 @@ function HBar({ label, value, max, suffix }: { label: string; value: number; max
   );
 }
 
-function Table({ head, rows, empty }: { head: string[]; rows: React.ReactNode[][]; empty: string }) {
-  return (
-    <div className="overflow-x-auto rounded-2xl border border-border">
-      <table className="w-full text-sm">
-        <thead className="bg-muted text-left">
-          <tr>
-            {head.map((h) => (
-              <th key={h} className="p-3 whitespace-nowrap font-semibold">
-                {h}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={i} className="border-t border-border hover:bg-muted/30 transition-colors">
-              {r.map((c, j) => (
-                <td key={j} className="p-3">
-                  {c}
-                </td>
-              ))}
-            </tr>
-          ))}
-          {rows.length === 0 && (
-            <tr>
-              <td colSpan={head.length} className="p-6 text-center text-muted-foreground">
-                {empty}
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-const Badge = ({
-  ok,
-  variant,
-  children,
-}: {
-  ok?: boolean;
-  variant?: 'primary' | 'destructive' | 'warning' | 'neutral';
-  children: React.ReactNode;
-}) => {
-  let cls = 'bg-primary/15 text-primary';
-  if (variant === 'destructive' || ok === false) cls = 'bg-destructive/15 text-destructive';
-  else if (variant === 'warning') cls = 'bg-amber-500/15 text-amber-700 dark:text-amber-400';
-  else if (variant === 'neutral') cls = 'bg-muted text-muted-foreground';
-  return <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${cls}`}>{children}</span>;
-};
-
 /* ========================================================================== */
 /*                                1. OVERVIEW                                 */
 /* ========================================================================== */
-
-function RevenueCard({
-  data,
-  mode = 'real',
-  onModeChange,
-  onPageChange,
-}: {
-  data: any;
-  mode?: 'real' | 'test';
-  onModeChange?: (mode: 'real' | 'test') => void;
-  onPageChange?: (page: number) => void;
-}) {
-  const [page, setPage] = useState(1);
-  const rev = data || {
-    totalCollected: 0,
-    thisMonthCollected: 0,
-    paidChurchesCount: 0,
-    unpaidChurchesCount: 0,
-    totalChurches: 0,
-    payments: [],
-    pagination: { page: 1, limit: 10, total: 0, totalPages: 1 },
-  };
-
-  const handlePage = (newPage: number) => {
-    setPage(newPage);
-    onPageChange?.(newPage);
-  };
-
-  const isReal = mode === 'real';
-
-  return (
-    <Card
-      title={`Monthly subscription revenue (${isReal ? 'Real Finances' : 'Test Finances — Demo'})`}
-      subtitle={
-        isReal
-          ? 'Live real-money Mobile Money collections from church branches (totals only — payer personal details protected)'
-          : 'Sandbox demo transactions and simulated payment runs (isolated from live real collections)'
-      }
-      right={
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-muted/80 border border-border">
-          <button
-            type="button"
-            onClick={() => onModeChange?.('real')}
-            className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 ${
-              isReal
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <span className="material-symbols-outlined text-sm">payments</span>
-            <span>Real Finances (Live)</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onModeChange?.('test')}
-            className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 ${
-              !isReal
-                ? 'bg-amber-600 text-white shadow-sm'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <span className="material-symbols-outlined text-sm">science</span>
-            <span>Test Finances (Demo)</span>
-          </button>
-        </div>
-      }
-    >
-      <div className="space-y-6">
-        <div className="flex items-center justify-between pb-1">
-          <span
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${
-              isReal
-                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
-                : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
-            }`}
-          >
-            <span className="material-symbols-outlined text-sm">
-              {isReal ? 'verified' : 'bug_report'}
-            </span>
-            <span>{isReal ? 'Real Finances (Live Mobile Money)' : 'Test Finances (Sandbox Demo Mode)'}</span>
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="rounded-2xl border border-border bg-card/60 p-4">
-            <span className="text-xs font-semibold text-muted-foreground block">
-              Total {isReal ? 'Collected' : 'Simulated'} (All Time)
-            </span>
-            <span className={`text-xl sm:text-2xl font-black font-serif mt-1 block ${isReal ? 'text-primary' : 'text-amber-600 dark:text-amber-400'}`}>
-              GH₵ {Number(rev.totalCollected || 0).toLocaleString()}
-            </span>
-          </div>
-          <div className="rounded-2xl border border-border bg-card/60 p-4">
-            <span className="text-xs font-semibold text-muted-foreground block">
-              This Month ({rev.currentPeriodLabel || rev.currentPeriod || 'Current'})
-            </span>
-            <span className={`text-xl sm:text-2xl font-black font-serif mt-1 block ${isReal ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
-              GH₵ {Number(rev.thisMonthCollected || 0).toLocaleString()}
-            </span>
-          </div>
-          <div className="rounded-2xl border border-border bg-card/60 p-4">
-            <span className="text-xs font-semibold text-muted-foreground block">Paid Churches</span>
-            <span className="text-xl sm:text-2xl font-black font-serif text-blue-600 dark:text-blue-400 mt-1 block">
-              {rev.paidChurchesCount || 0}
-            </span>
-            <span className="text-[11px] text-muted-foreground">For active period</span>
-          </div>
-          <div className="rounded-2xl border border-border bg-card/60 p-4">
-            <span className="text-xs font-semibold text-muted-foreground block">Unpaid Churches</span>
-            <span className="text-xl sm:text-2xl font-black font-serif text-amber-600 dark:text-amber-400 mt-1 block">
-              {rev.unpaidChurchesCount || 0}
-            </span>
-            <span className="text-[11px] text-muted-foreground">Out of {rev.totalChurches || 0} branches</span>
-          </div>
-        </div>
-
-        <div>
-          <div className="flex items-center justify-between mb-3">
-            <h4 className="text-sm font-bold">Recent Payment Transactions</h4>
-            <span className="text-xs text-muted-foreground">
-              Showing 10 per page · {rev.pagination?.total || 0} total
-            </span>
-          </div>
-
-          {rev.payments && rev.payments.length > 0 ? (
-            <div className="overflow-x-auto rounded-2xl border border-border">
-              <table className="w-full text-xs sm:text-sm">
-                <thead>
-                  <tr className="border-b border-border bg-muted/60 text-left font-semibold text-muted-foreground">
-                    <th className="p-3">Church Branch</th>
-                    <th className="p-3">Period</th>
-                    <th className="p-3">Amount</th>
-                    <th className="p-3">Date</th>
-                    <th className="p-3">Mode</th>
-                    <th className="p-3">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {rev.payments.map((p: any) => (
-                    <tr key={p.id} className="hover:bg-muted/40 transition">
-                      <td className="p-3 font-semibold">{p.churchName}</td>
-                      <td className="p-3 text-muted-foreground">{p.periodLabel || p.period}</td>
-                      <td className="p-3 font-mono font-bold text-primary">GH₵ {Number(p.amount || 0).toFixed(2)}</td>
-                      <td className="p-3 text-muted-foreground">{p.createdAt ? new Date(p.createdAt).toLocaleDateString() : '—'}</td>
-                      <td className="p-3">
-                        <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                          p.isTest
-                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                            : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                        }`}>
-                          {p.isTest ? 'Demo' : 'Live'}
-                        </span>
-                      </td>
-                      <td className="p-3">
-                        <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                          p.status === 'paid'
-                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                            : p.status === 'pending'
-                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                            : 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300'
-                        }`}>
-                          <span className="material-symbols-outlined text-xs">
-                            {p.status === 'paid' ? 'check_circle' : p.status === 'pending' ? 'schedule' : 'cancel'}
-                          </span>
-                          <span className="capitalize">{p.status}</span>
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div className="rounded-2xl border border-dashed border-border p-8 text-center text-xs text-muted-foreground">
-              No {isReal ? 'live' : 'test'} subscription payment records yet.
-            </div>
-          )}
-
-          {rev.pagination && rev.pagination.totalPages > 1 && (
-            <div className="flex items-center justify-between pt-3">
-              <span className="text-xs text-muted-foreground">
-                Page {rev.pagination.page} of {rev.pagination.totalPages}
-              </span>
-              <div className="flex gap-2">
-                <Button
-                  variant="secondary"
-                  disabled={rev.pagination.page <= 1}
-                  onClick={() => handlePage(rev.pagination.page - 1)}
-                >
-                  Previous
-                </Button>
-                <Button
-                  variant="secondary"
-                  disabled={rev.pagination.page >= rev.pagination.totalPages}
-                  onClick={() => handlePage(rev.pagination.page + 1)}
-                >
-                  Next
-                </Button>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    </Card>
-  );
-}
 
 function Overview({ s, a, setTab, revenueData, financesMode, onFinancesModeChange, onPageChange }: any) {
   const [range, setRange] = useState<30 | 90>(30);
@@ -1817,6 +1483,7 @@ function Registrations({ a, act }: any) {
   const [cfgPhone, setCfgPhone] = useState('');
   const [lookupEmail, setLookupEmail] = useState('');
   const [linkAdminEmail, setLinkAdminEmail] = useState('');
+  const [deleteEmailTarget, setDeleteEmailTarget] = useState<string | null>(null);
 
   const roleCounts = a.roleCounts || {};
   const allAccountsCount = Object.values(roleCounts).reduce<number>((total, count) => total + Number(count || 0), 0);
@@ -1997,9 +1664,7 @@ function Registrations({ a, act }: any) {
                 disabled={!lookupEmail.includes('@')}
                 className="text-destructive"
                 onClick={() => {
-                  if (window.confirm(`Permanently delete the account ${lookupEmail.trim()}?`)) {
-                    act({ op: 'deleteRegistration', email: lookupEmail.trim() }, `Deleted account for ${lookupEmail.trim()}`);
-                  }
+                  if (lookupEmail.trim()) setDeleteEmailTarget(lookupEmail.trim());
                 }}
               >
                 Delete
@@ -2309,6 +1974,22 @@ function Registrations({ a, act }: any) {
           </form>
         </div>
       )}
+
+      <ActionDialog
+        open={Boolean(deleteEmailTarget)}
+        title="Delete Account"
+        message={`Permanently delete the account ${deleteEmailTarget || ''}? This action cannot be undone.`}
+        confirmLabel="Delete Account"
+        tone="destructive"
+        busy={busy}
+        onCancel={() => setDeleteEmailTarget(null)}
+        onConfirm={() => {
+          if (!deleteEmailTarget) return;
+          const target = deleteEmailTarget;
+          setDeleteEmailTarget(null);
+          void act({ op: 'deleteRegistration', email: target }, `Deleted account for ${target}`);
+        }}
+      />
     </div>
   );
 }
@@ -2660,6 +2341,8 @@ function SmsHub({ a, act, sendAdminSms, mnotifyData, refreshMnotify }: any) {
   const [sendResult, setSendResult] = useState<any>(null);
   const [sendError, setSendError] = useState('');
   const [deletingSenderId, setDeletingSenderId] = useState<string | null>(null);
+  const [rejectSenderTarget, setRejectSenderTarget] = useState<any | null>(null);
+  const [deleteSenderTarget, setDeleteSenderTarget] = useState<any | null>(null);
   const [managementConfig, setManagementConfig] = useState<any>({
     adminPhone: '',
     alertSenderId: '',
@@ -2954,24 +2637,13 @@ function SmsHub({ a, act, sendAdminSms, mnotifyData, refreshMnotify }: any) {
                   {item.submission_status === 'failed' && <Button variant="secondary" className="px-2 py-1 text-xs" onClick={() => void act({ op: 'retrySenderId', id: item.id }, 'Sender ID registration retried')}>Retry submit</Button>}
                   {['submitted', 'pending'].includes(item.status) && <Button variant="secondary" className="px-2 py-1 text-xs" onClick={() => void act({ op: 'refreshSenderId', id: item.id }, 'Sender ID status refreshed')}>Check mNotify</Button>}
                   {item.status !== 'verified' && <Button variant="primary" className="px-2 py-1 text-xs" onClick={() => void act({ op: 'reviewSenderId', id: item.id, status: 'verified' }, 'Sender ID marked verified')}>Mark verified</Button>}
-                  {!['rejected', 'verified'].includes(item.status) && <Button variant="secondary" className="px-2 py-1 text-xs" onClick={() => {
-                    const reason = window.prompt('Reason for rejecting this Sender ID?') || '';
-                    if (reason.trim()) void act({ op: 'reviewSenderId', id: item.id, status: 'rejected', reason }, 'Sender ID rejected');
-                  }}>Reject</Button>}
+                  {!['rejected', 'verified'].includes(item.status) && <Button variant="secondary" className="px-2 py-1 text-xs" onClick={() => setRejectSenderTarget(item)}>Reject</Button>}
                   {(mnotifyData?.alerts || []).some((alert: any) => alert.sender_id_request_id === item.id && alert.status === 'failed') && <Button variant="secondary" className="px-2 py-1 text-xs" onClick={() => void act({ op: 'retrySenderAlert', id: item.id }, 'Admin alert retried')}>Retry alert</Button>}
                   <Button
                     variant="secondary"
                     className="px-2 py-1 text-xs text-destructive"
                     disabled={deletingSenderId !== null}
-                    onClick={() => {
-                      if (window.confirm(`Remove ${item.sender_name} from this portal? Its registration in mNotify will remain active.`)) {
-                        setDeletingSenderId(item.id);
-                        void act(
-                          { op: 'deleteSenderId', id: item.id },
-                          `Sender ID ${item.sender_name} removed from the portal. Its mNotify registration remains active.`,
-                        ).finally(() => setDeletingSenderId(null));
-                      }
-                    }}
+                    onClick={() => setDeleteSenderTarget(item)}
                   >
                     {deletingSenderId === item.id ? 'Deleting…' : 'Delete'}
                   </Button>
@@ -3162,6 +2834,44 @@ function SmsHub({ a, act, sendAdminSms, mnotifyData, refreshMnotify }: any) {
           </form>
         </div>
       )}
+
+      <ActionDialog
+        open={Boolean(rejectSenderTarget)}
+        title="Reject Sender ID Request"
+        message={`Provide a clear reason for rejecting "${rejectSenderTarget?.sender_name || ''}". The church admin will see this reason.`}
+        mode="prompt"
+        inputLabel="Rejection reason"
+        inputPlaceholder="e.g. Sender ID does not match the registered branch name"
+        confirmLabel="Reject Sender ID"
+        tone="destructive"
+        onCancel={() => setRejectSenderTarget(null)}
+        onConfirm={(reason) => {
+          if (!rejectSenderTarget || !reason?.trim()) return;
+          const target = rejectSenderTarget;
+          setRejectSenderTarget(null);
+          void act({ op: 'reviewSenderId', id: target.id, status: 'rejected', reason: reason.trim() }, 'Sender ID rejected');
+        }}
+      />
+
+      <ActionDialog
+        open={Boolean(deleteSenderTarget)}
+        title="Remove Sender ID"
+        message={`Remove ${deleteSenderTarget?.sender_name || ''} from this portal? Its registration in mNotify will remain active.`}
+        confirmLabel="Remove from Portal"
+        tone="destructive"
+        busy={deletingSenderId !== null}
+        onCancel={() => setDeleteSenderTarget(null)}
+        onConfirm={() => {
+          if (!deleteSenderTarget) return;
+          const target = deleteSenderTarget;
+          setDeleteSenderTarget(null);
+          setDeletingSenderId(target.id);
+          void act(
+            { op: 'deleteSenderId', id: target.id },
+            `Sender ID ${target.sender_name} removed from the portal. Its mNotify registration remains active.`,
+          ).finally(() => setDeletingSenderId(null));
+        }}
+      />
     </div>
   );
 }
@@ -3509,189 +3219,6 @@ function Storage({ a, token, reload, notify }: any) {
 }
 
 /* ========================================================================== */
-/*                                9. AUDIT LOGS                               */
-/* ========================================================================== */
-
-function PagedTable({ head, empty, items, pageSize, render, noun }: { head: string[]; empty: string; items: any[]; pageSize: number; render: (item: any) => any[]; noun: string }) {
-  const [page, setPage] = useState(1);
-  const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
-  const safePage = Math.min(page, totalPages);
-  const pageItems = items.slice((safePage - 1) * pageSize, safePage * pageSize);
-  return (
-    <>
-      <Table head={head} empty={empty} rows={pageItems.map(render)} />
-      {items.length > pageSize && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
-          <span>
-            Showing {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, items.length)} of {fmt(items.length)} {noun} ({pageSize} per page)
-          </span>
-          <div className="flex items-center gap-2">
-            <Button variant="secondary" disabled={safePage <= 1} onClick={() => setPage(Math.max(1, safePage - 1))}>Previous</Button>
-            <span className="px-2 font-semibold text-foreground tabular-nums">Page {safePage} of {totalPages}</span>
-            <Button variant="secondary" disabled={safePage >= totalPages} onClick={() => setPage(Math.min(totalPages, safePage + 1))}>Next</Button>
-          </div>
-        </div>
-      )}
-    </>
-  );
-}
-
-function Audit({ a }: any) {
-  const PAGE_SIZE = 10;
-  const [cat, setCat] = useState('All');
-  const [q, setQ] = useState('');
-  const [page, setPage] = useState(1);
-  const cats = useMemo(
-    () => ['All', ...Array.from(new Set(a.logs.map((l: any) => l.category)))] as string[],
-    [a.logs],
-  );
-  const list = useMemo(
-    () =>
-      a.logs.filter(
-        (l: any) =>
-          (cat === 'All' || l.category === cat) &&
-          `${l.action} ${l.church || ''}`.toLowerCase().includes(q.toLowerCase()),
-      ),
-    [a.logs, cat, q],
-  );
-  const totalPages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
-  const safePage = Math.min(page, totalPages);
-  const pageItems = list.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
-  const critical = a.logs.filter((l: any) =>
-    ['Security', 'System', 'Church', 'Settings'].includes(l.category),
-  ).length;
-
-  return (
-    <div className="space-y-6">
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <Tile featured label="Events loaded" value={a.logs.length} />
-        <Tile label="Critical actions" value={critical} />
-        <Tile label="Developer actions" value={a.logs.filter((l: any) => l.actor === 'Developer').length} />
-        <Tile label="Categories" value={cats.length - 1} />
-      </div>
-      <Card
-        title="Event timeline"
-        right={
-          <div className="flex flex-wrap gap-2">
-            <select
-              value={cat}
-              onChange={(e) => {
-                setCat(e.target.value);
-                setPage(1);
-              }}
-              className="rounded-xl border border-input bg-background px-3 py-2 text-sm"
-            >
-              {cats.map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </select>
-            <input
-              placeholder="Search"
-              value={q}
-              onChange={(e) => {
-                setQ(e.target.value);
-                setPage(1);
-              }}
-              className="rounded-xl border border-input bg-background px-3 py-2 text-sm"
-            />
-          </div>
-        }
-      >
-        <Table
-          head={['When', 'Category', 'Event', 'Church', 'Actor']}
-          empty="No events."
-          rows={pageItems.map((l: any) => [
-            when(l.at),
-            <Badge ok={l.category !== 'Security'}>{l.category}</Badge>,
-            l.action,
-            l.church || '—',
-            l.actor,
-          ])}
-        />
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
-          <span>
-            {list.length === 0
-              ? 'Showing 0 events (10 per page)'
-              : `Showing ${(safePage - 1) * PAGE_SIZE + 1}–${Math.min(
-                  safePage * PAGE_SIZE,
-                  list.length,
-                )} of ${fmt(list.length)} events (10 per page)`}
-          </span>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="secondary"
-              disabled={safePage <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-            >
-              Previous
-            </Button>
-            <span className="px-2 font-semibold text-foreground tabular-nums">
-              Page {safePage} of {totalPages}
-            </span>
-            <Button
-              variant="secondary"
-              disabled={safePage >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            >
-              Next
-            </Button>
-          </div>
-        </div>
-      </Card>
-    </div>
-  );
-}
-
-/* ========================================================================== */
-/*                             10. SYSTEM HEALTH                              */
-/* ========================================================================== */
-
-function Health({ s, a, act }: any) {
-  const [ping, setPing] = useState<number | null>(null);
-  useEffect(() => {
-    const t = performance.now();
-    rawPortal({ action: 'featureMatrix' }, null).then(() => setPing(Math.round(performance.now() - t)));
-  }, []);
-  const failRate = a.messaging.total30 ? a.messaging.failed30 / a.messaging.total30 : 0;
-
-  return (
-    <div className="space-y-6">
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <Tile featured label="Server response" value={ping == null ? '…' : `${ping} ms`} />
-        <Tile label="Signed-in sessions" value={s.health.activeSessions} />
-        <Tile label="Email queue" value={a.messaging.pending} />
-        <Tile label="Emails failed (7d)" value={s.health.emailsFailed7} />
-      </div>
-      <Card title="Service status">
-        <div className="space-y-2 text-sm">
-          <p className="flex justify-between">
-            <span>Data gateway</span>
-            <Badge ok={ping != null}>{ping != null ? 'Online' : 'Checking'}</Badge>
-          </p>
-          <p className="flex justify-between">
-            <span>Email delivery</span>
-            <Badge ok={failRate < 0.1}>{failRate < 0.1 ? 'Healthy' : 'Degraded'}</Badge>
-          </p>
-          <p className="flex justify-between">
-            <span>Database integrity</span>
-            <Badge ok={!a.integrity.orphanAtt && !a.integrity.orphanMem}>
-              {!a.integrity.orphanAtt && !a.integrity.orphanMem ? 'Consistent' : 'Review'}
-            </Badge>
-          </p>
-          <p className="flex justify-between">
-            <span>Session hygiene</span>
-            <Badge ok={a.integrity.expiredSessions < 50}>{fmt(a.integrity.expiredSessions)} expired</Badge>
-          </p>
-        </div>
-        <Button className="mt-4" onClick={() => act({ op: 'purgeSessions' }, 'Expired sessions purged')}>
-          Purge expired sessions
-        </Button>
-      </Card>
-    </div>
-  );
-}
-
-/* ========================================================================== */
 /*                    11. PLATFORM SETTINGS & MATRIX                          */
 /* ========================================================================== */
 
@@ -3857,184 +3384,7 @@ function Settings({ a, act, billingConfig }: any) {
           </div>
         </Card>
 
-        <Card title="Monthly payments (Moolre)">
-          <div className="space-y-4 text-sm">
-            <label className="flex items-center justify-between gap-3 text-sm cursor-pointer">
-              <div>
-                <span className="font-semibold block">Monthly payments (Moolre)</span>
-                <span className="text-xs text-muted-foreground block">
-                  Pastors and Admins see payment prompt from the last day of each month.
-                </span>
-              </div>
-              <input
-                type="checkbox"
-                className="h-4 w-4 accent-primary"
-                checked={!!billing.enabled}
-                onChange={(e) => setBilling((b: any) => ({ ...b, enabled: e.target.checked }))}
-              />
-            </label>
-
-            <label className="block space-y-1">
-              <span className="text-sm font-semibold">Monthly subscription fee (USD $)</span>
-              <div className="relative">
-                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground font-bold text-sm">$</span>
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  value={billing.monthlyFeeUsd ?? 50}
-                  onChange={(e) => {
-                    const val = Math.max(0, Number(e.target.value) || 0);
-                    setBilling((b: any) => ({
-                      ...b,
-                      monthlyFeeUsd: val,
-                      monthlyFee: Math.round(val * 11),
-                    }));
-                  }}
-                  className="w-full rounded-xl border border-input bg-background pl-8 pr-4 py-2 text-sm font-semibold"
-                />
-              </div>
-              <div className="rounded-xl bg-blue-500/10 border border-blue-500/20 p-2.5 text-xs text-blue-700 dark:text-blue-300 font-medium flex items-center justify-between">
-                <span>Fixed Rate (1 USD = 11 GHS):</span>
-                <strong className="font-mono text-sm">
-                  ${billing.monthlyFeeUsd ?? 50} × GH₵ 11.00 = GH₵ {Math.round((billing.monthlyFeeUsd ?? 50) * 11)}.00
-                </strong>
-              </div>
-            </label>
-
-            <label className="block space-y-1">
-              <span className="text-sm font-semibold">Grace period (days after 1st of month)</span>
-              <input
-                type="number"
-                min="1"
-                max="28"
-                value={billing.graceDays ?? 5}
-                onChange={(e) => setBilling((b: any) => ({ ...b, graceDays: Number(e.target.value) }))}
-                className="w-full rounded-xl border border-input bg-background px-4 py-2 text-sm"
-              />
-              <span className="text-xs text-muted-foreground block">
-                After {billing.graceDays ?? 5} days, unpaid church admin dashboards lock into payment screen.
-              </span>
-            </label>
-
-            {/* Mode switch: Clear toggle between Sandbox (Demo) and Live Mode */}
-            <div className="pt-2 border-t border-border space-y-2">
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="font-semibold block text-sm">Payment Mode</span>
-                  <span className="text-xs text-muted-foreground block">
-                    {billing.testMode
-                      ? 'Sandbox Demo: simulates payments without charging real mobile money.'
-                      : 'Live Mode: real Mobile Money collections via Moolre.'}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1 p-1 rounded-xl bg-muted/80 border border-border">
-                  <button
-                    type="button"
-                    onClick={() => setBilling((b: any) => ({ ...b, testMode: false }))}
-                    className={`px-3 py-1 text-xs font-bold rounded-lg transition-all flex items-center gap-1 ${
-                      !billing.testMode
-                        ? 'bg-emerald-600 text-white shadow-sm'
-                        : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                  >
-                    <span className="material-symbols-outlined text-xs">verified</span>
-                    {!billing.testMode ? 'Live Mode (On)' : 'Live Mode (Off)'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setBilling((b: any) => ({ ...b, testMode: true }))}
-                    className={`px-3 py-1 text-xs font-bold rounded-lg transition-all flex items-center gap-1 ${
-                      billing.testMode
-                        ? 'bg-amber-600 text-white shadow-sm'
-                        : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                  >
-                    <span className="material-symbols-outlined text-xs">science</span>
-                    {billing.testMode ? 'Sandbox Demo (On)' : 'Sandbox Demo (Off)'}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Master list of exempt churches visible as summary tags */}
-            <div className="pt-2 border-t border-border space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold">Exempt Churches (Free Access)</span>
-                <span className="text-xs text-muted-foreground">
-                  {(billing.exemptChurches || []).length} exempt
-                </span>
-              </div>
-              {(billing.exemptChurches || []).length > 0 ? (
-                <div className="flex flex-wrap gap-1.5 p-2 rounded-xl bg-muted/40 border border-border max-h-36 overflow-y-auto">
-                  {(billing.exemptChurches || []).map((chName: string) => (
-                    <span
-                      key={chName}
-                      className="inline-flex items-center gap-1 pl-2.5 pr-1.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30"
-                    >
-                      <span>{chName}</span>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const updatedList = (billing.exemptChurches || []).filter(
-                            (c: string) => c.toLowerCase() !== chName.toLowerCase()
-                          );
-                          setBilling((b: any) => ({ ...b, exemptChurches: updatedList }));
-                          await act(
-                            { op: 'toggleChurchBillingExemption', churchName: chName, exempt: false },
-                            `Revoked free access for "${chName}"`
-                          );
-                        }}
-                        className="hover:bg-emerald-500/30 rounded-full h-4 w-4 inline-flex items-center justify-center text-[11px]"
-                        title={`Revoke free access for ${chName}`}
-                      >
-                        ✕
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-xs text-muted-foreground">
-                  No churches currently have free access. Toggle directly in the Churches tab.
-                </p>
-              )}
-            </div>
-
-            <div className="rounded-xl bg-muted/60 p-3 text-xs text-muted-foreground space-y-1">
-              <p className="font-semibold text-foreground flex items-center gap-1.5">
-                <span className="material-symbols-outlined text-sm">vpn_key</span>
-                Moolre Secrets Status
-              </p>
-              <p>
-                API credentials are protected via server environment secrets:
-                <code className="text-xs font-mono ml-1">MOOLRE_API_KEY</code>,
-                <code className="text-xs font-mono ml-1">MOOLRE_API_USER</code>,
-                <code className="text-xs font-mono ml-1">MOOLRE_ACCOUNT_NUMBER</code>.
-              </p>
-            </div>
-
-            <Button
-              variant="primary"
-              onClick={() => {
-                const usd = Number(billing.monthlyFeeUsd ?? 50);
-                const ghs = Math.round(usd * 11);
-                act(
-                  {
-                    op: 'saveBillingSettings',
-                    settings: {
-                      ...billing,
-                      monthlyFeeUsd: usd,
-                      monthlyFee: ghs,
-                    },
-                  },
-                  'Billing settings saved'
-                );
-              }}
-            >
-              Save Billing Settings
-            </Button>
-          </div>
-        </Card>
+        <DeveloperBillingSettingsCard billing={billing} setBilling={setBilling} act={act} />
       </div>
 
       <div className="flex flex-wrap gap-3">

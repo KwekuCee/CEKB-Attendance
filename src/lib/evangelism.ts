@@ -2,8 +2,10 @@ import * as XLSX from 'xlsx';
 import type { EvangelismRecord, Member } from '../types';
 import { getSupabase } from './supabase';
 import { loadLocalStore, saveLocalStore } from './portalDb';
+import { rawPortal } from './rawPortal';
 import { normalizeGhanaPhone } from './cellReports';
 import { csvQ, neutralizeCell } from '../utils/csvSafe';
+import { generateMemberId } from '../utils/idUtils';
 
 const EVANGELISM_STORAGE_KEY = 'cekb_evangelism_records_v1';
 
@@ -105,28 +107,13 @@ export async function saveEvangelismRecord(record: EvangelismRecord): Promise<bo
   }
   saveLocalEvangelismRecords(updated);
 
-  const client = getSupabase();
-  if (client) {
-    try {
-      await client.from('evangelism_records').upsert({
-        id: record.id,
-        full_name: record.fullName,
-        phone: record.phone,
-        gender: record.gender || null,
-        location: record.location || null,
-        date_won: record.dateWon,
-        leader_id: record.leaderId,
-        leader_name: record.leaderName,
-        cell_or_pcf_name: record.cellOrPcfName || null,
-        church: record.church,
-        notes: record.notes || null,
-        status: record.status,
-        member_id: record.memberId || null,
-        updated_at: new Date().toISOString(),
-      });
-    } catch (err) {
-      console.warn('Supabase saveEvangelismRecord error:', err);
+  try {
+    const res = await rawPortal({ action: 'saveEvangelismRecords', record });
+    if (res?.error) {
+      console.warn('Portal saveEvangelismRecord warning:', res.error.message || res.error);
     }
+  } catch (err) {
+    console.warn('Portal saveEvangelismRecord error:', err);
   }
 
   return true;
@@ -140,29 +127,13 @@ export async function saveEvangelismRecords(records: EvangelismRecord[]): Promis
   const merged = Array.from(map.values());
   saveLocalEvangelismRecords(merged);
 
-  const client = getSupabase();
-  if (client) {
-    try {
-      const rows = records.map(record => ({
-        id: record.id,
-        full_name: record.fullName,
-        phone: record.phone,
-        gender: record.gender || null,
-        location: record.location || null,
-        date_won: record.dateWon,
-        leader_id: record.leaderId,
-        leader_name: record.leaderName,
-        cell_or_pcf_name: record.cellOrPcfName || null,
-        church: record.church,
-        notes: record.notes || null,
-        status: record.status,
-        member_id: record.memberId || null,
-        updated_at: new Date().toISOString(),
-      }));
-      await client.from('evangelism_records').upsert(rows);
-    } catch (err) {
-      console.warn('Supabase saveEvangelismRecords error:', err);
+  try {
+    const res = await rawPortal({ action: 'saveEvangelismRecords', records });
+    if (res?.error) {
+      console.warn('Portal saveEvangelismRecords warning:', res.error.message || res.error);
     }
+  } catch (err) {
+    console.warn('Portal saveEvangelismRecords error:', err);
   }
 
   return true;
@@ -171,23 +142,18 @@ export async function saveEvangelismRecords(records: EvangelismRecord[]): Promis
 export async function updateEvangelismRecord(id: string, updates: Partial<EvangelismRecord>): Promise<boolean> {
   const current = getLocalEvangelismRecords();
   const idx = current.findIndex(r => r.id === id);
-  if (idx < 0) return false;
-  current[idx] = { ...current[idx], ...updates };
-  saveLocalEvangelismRecords(current);
+  if (idx >= 0) {
+    current[idx] = { ...current[idx], ...updates };
+    saveLocalEvangelismRecords(current);
+  }
 
-  const client = getSupabase();
-  if (client) {
-    try {
-      const dbUpdates: any = { updated_at: new Date().toISOString() };
-      if (updates.status !== undefined) dbUpdates.status = updates.status;
-      if (updates.memberId !== undefined) dbUpdates.member_id = updates.memberId;
-      if (updates.notes !== undefined) dbUpdates.notes = updates.notes;
-      if (updates.fullName !== undefined) dbUpdates.full_name = updates.fullName;
-      if (updates.phone !== undefined) dbUpdates.phone = updates.phone;
-      await client.from('evangelism_records').update(dbUpdates).eq('id', id);
-    } catch (err) {
-      console.warn('Supabase updateEvangelismRecord error:', err);
+  try {
+    const res = await rawPortal({ action: 'updateEvangelismRecord', id, updates });
+    if (res?.error) {
+      console.warn('Portal updateEvangelismRecord warning:', res.error.message || res.error);
     }
+  } catch (err) {
+    console.warn('Portal updateEvangelismRecord error:', err);
   }
 
   return true;
@@ -202,7 +168,7 @@ export async function convertEvangelismToMember(
 ): Promise<Member> {
   const nameParts = record.fullName.trim().split(/\s+/).filter(Boolean);
   const initials = nameParts.map(p => p[0]).join('').slice(0, 2).toUpperCase() || 'MB';
-  const memberId = `CE-${Date.now().toString().slice(-4)}${Math.floor(10 + Math.random() * 90)}`;
+  const memberId = generateMemberId('CE');
 
   const newMember: Member = {
     id: memberId,

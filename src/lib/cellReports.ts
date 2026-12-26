@@ -8,9 +8,14 @@
 import { portalDb, getPortalToken, loadLocalStore, saveLocalStore } from './portalDb';
 import type { CellReport } from '../types';
 
-const RAW_SUPABASE_URL = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) || (typeof process !== 'undefined' && process.env?.VITE_SUPABASE_URL) || 'https://bouwuqpzplazpwuwyphq.supabase.co';
-const FUNCTION_URL = RAW_SUPABASE_URL ? `${RAW_SUPABASE_URL}/functions/v1/cell-report` : '';
-const ANON_KEY = (typeof import.meta !== 'undefined' && (import.meta.env?.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env?.VITE_SUPABASE_ANON_KEY)) || (typeof process !== 'undefined' && (process.env?.VITE_SUPABASE_PUBLISHABLE_KEY || process.env?.VITE_SUPABASE_ANON_KEY)) || '';
+import {
+  buildSupabaseFunctionHeaders,
+  getSupabaseFunctionUrl,
+  SUPABASE_DEFAULT_ANON_KEY,
+} from './supabaseConfig';
+
+const FUNCTION_URL = getSupabaseFunctionUrl('cell-report');
+const ANON_KEY = SUPABASE_DEFAULT_ANON_KEY;
 
 /** Rows of the printed report sheet — each row has a Cell and an Outreach column. */
 export const GRID_ROWS: Array<{ key: string; label: string; type?: 'text' | 'number' | 'datetime' | 'money' | 'heading' }> = [
@@ -137,12 +142,10 @@ async function callFunction<T = any>(payload: Record<string, unknown>): Promise<
     const token = getPortalToken();
     const res = await fetch(FUNCTION_URL, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        apikey: ANON_KEY,
-        Authorization: `Bearer ${ANON_KEY}`,
-        ...(token ? { 'x-portal-session': token } : {}),
-      },
+      headers: buildSupabaseFunctionHeaders(
+        token ? { 'x-portal-session': token } : {},
+        ANON_KEY,
+      ),
       body: JSON.stringify(payload),
     });
     const body = await res.json().catch(() => null);

@@ -1,7 +1,29 @@
-project_id = "bouwuqpzplazpwuwyphq"
+project_id = "ufokdhrlmrztksmyrwpq"
 
 [functions]
   [functions.auth-email-hook]
+    verify_jwt = false
+  [functions.portal-db]
+    verify_jwt = false
+  [functions.moolre-payments]
+    verify_jwt = false
+  [functions.cell-report]
+    verify_jwt = false
+  [functions.password-reset]
+    verify_jwt = false
+  [functions.verify-email]
+    verify_jwt = false
+  [functions.usher-welcome]
+    verify_jwt = false
+  [functions.send-qr-passes]
+    verify_jwt = false
+  [functions.send-attendance-email]
+    verify_jwt = false
+  [functions.send-birthday-reminders]
+    verify_jwt = false
+  [functions.support-chat]
+    verify_jwt = false
+  [functions.weekly-summary]
     verify_jwt = false
   [functions.process-email-queue]
     verify_jwt = true

@@ -21,6 +21,25 @@ import {
   calculateGhsFee,
   type BillingSettings,
 } from '../_shared/billing.ts';
+import {
+  type Session,
+  safeEqual,
+  sha256,
+  stripSensitive,
+  safeSmsConfig,
+  stripSmsCredentials,
+  normalizeGhanaPhone,
+} from './helpers.ts';
+import {
+  handleSaveEvangelismRecords,
+  handleUpdateEvangelismRecord,
+} from './evangelism.ts';
+import {
+  handleCheckGroupCode,
+  handleVerifyRegistrationCode,
+  handleClaimGroupPastor,
+} from './codes.ts';
+import { handleMergeMembers } from './mergeMembers.ts';
 // Server-side data gateway for the CEKB portal.
 //
 // The database tables are locked to the service role, so the browser can never
@@ -45,7 +64,6 @@ async function platform(fresh = false): Promise<PlatformConfig> {
   platformCache = { at: Date.now(), cfg };
   return cfg;
 }
-const SENSITIVE_COLUMNS = ['password_hash', 'password', 'apiKey', 'apiSecret', 'api_key', 'api_secret'];
 
 /** Columns visitors (not signed in) may read, per table. */
 const PUBLIC_READ: Record<string, string> = {
@@ -54,7 +72,7 @@ const PUBLIC_READ: Record<string, string> = {
     'id, church_id, church_name, full_name, leader_type, cell_or_pcf_name, parent_leader_id, is_appointed, downstream_count, promotion_status, created_at',
   members:
     'id, church_id, church_name, full_name, gender, status, role, invited_by_leader_id, invited_by_name, service_count, foundation_class, join_date, photo_url, created_at',
-  service_types: 'id, church_id, name, description, is_global, is_active, start_time, late_after_minutes, created_at',
+  service_types: 'id, church_id, name, description, is_global, is_active, start_time, close_time, late_after_minutes, created_at',
 };
 
 /** Tables a visitor may add rows to (self check-in, self registration, sign-up). */
@@ -164,64 +182,10 @@ async function logMnotifyFailure(operation: string) {
   if (error) console.error('Could not record mNotify API failure:', error.message);
 }
 
-async function sha256(value: string) {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-}
-
-function stripSensitive(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(stripSensitive);
-  if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (!SENSITIVE_COLUMNS.includes(k)) out[k] = stripSensitive(v);
-    }
-    return out;
-  }
-  return value;
-}
-
-function safeSmsConfig(value: unknown) {
-  const config = value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {};
-  return {
-    provider: 'Mnotify',
-    senderId: typeof config.senderId === 'string' ? config.senderId.slice(0, 11) : '',
-    enabled: config.enabled === true,
-    apiKeyConfigured: !!Deno.env.get('MNOTIFY_API_KEY')?.trim(),
-  };
-}
-
-function stripSmsCredentials(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(stripSmsCredentials);
-  if (value && typeof value === 'object') {
-    const row = value as Record<string, unknown>;
-    const out: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(row)) {
-      out[key] = key === 'setting_value' && row.setting_key === 'sms_config'
-        ? safeSmsConfig(item)
-        : stripSmsCredentials(item);
-    }
-    return out;
-  }
-  return value;
-}
-
 const admin = createClient(
   Deno.env.get('SUPABASE_URL')!,
   Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
 );
-
-interface Session {
-  role: string;
-  user_email: string | null;
-  user_name: string | null;
-  church_name: string | null;
-  church_id: string | null;
-}
 
 async function getSession(req: Request): Promise<Session | null> {
   const token = req.headers.get('x-portal-session');
@@ -450,6 +414,8 @@ async function handleQuery(body: QueryRequest, session: Session | null) {
     }
   }
 
+  const branchColFor = (tbl: string) => (tbl === 'evangelism_records' ? 'church' : 'church_name');
+
   // A branch account always writes into its own branch, whatever the browser sent.
   if (
     session &&
@@ -463,7 +429,12 @@ async function handleQuery(body: QueryRequest, session: Session | null) {
     >;
     for (const row of rows) {
       if (row && typeof row === 'object') {
-        row.church_name = session.church_name;
+        if (table === 'evangelism_records') {
+          row.church = session.church_name;
+          row.church_name = session.church_name;
+        } else {
+          row.church_name = session.church_name;
+        }
         if (session.church_id) row.church_id = session.church_id;
         else delete row.church_id;
       }
@@ -487,7 +458,12 @@ async function handleQuery(body: QueryRequest, session: Session | null) {
       if (op === 'update' && session?.role !== 'Superadmin') delete r.id;
       if (session && session.role !== 'Superadmin' && op === 'update' && BRANCH_SCOPED.has(table)) {
         delete r.church_id;
-        if ('church_name' in r) r.church_name = session.church_name;
+        if (table === 'evangelism_records') {
+          if ('church' in r) r.church = session.church_name;
+          if ('church_name' in r) r.church_name = session.church_name;
+        } else if ('church_name' in r) {
+          r.church_name = session.church_name;
+        }
       }
     }
   }
@@ -584,7 +560,7 @@ async function handleQuery(body: QueryRequest, session: Session | null) {
     if (!session.church_name) {
       return json({ error: { message: 'Your account is not linked to a branch yet.' } }, 403);
     }
-    query = query.ilike('church_name', session.church_name);
+    query = query.ilike(branchColFor(table), session.church_name);
     if (table === 'user_profiles' && op !== 'select') query = query.in('role', staffRoles);
   }
 
@@ -608,6 +584,23 @@ async function handleQuery(body: QueryRequest, session: Session | null) {
 
   const { data, error } = await query;
   if (error) {
+    // Gracefully handle unique daily attendance race condition (idx_attendance_records_unique_daily)
+    if (error.code === '23505' && table === 'attendance_records' && (op === 'insert' || op === 'upsert')) {
+      const sample = Array.isArray(body.values) ? body.values[0] : body.values;
+      if (sample?.member_id && sample?.service_type) {
+        const attDate = String(sample.attendance_date || new Date().toISOString().slice(0, 10));
+        const { data: existing } = await admin
+          .from('attendance_records')
+          .select('*')
+          .eq('member_id', String(sample.member_id))
+          .eq('attendance_date', attDate)
+          .ilike('service_type', String(sample.service_type).trim())
+          .maybeSingle();
+        if (existing) {
+          return json({ data: stripSensitive(body.single ? existing : [existing]), duplicate: true });
+        }
+      }
+    }
     console.error(`portal-db ${op} ${table} failed:`, error.message);
     return json({ error: { message: 'We could not complete that request. Please try again.', code: error.code === '23505' ? '23505' : undefined } }, 200);
   }
@@ -834,13 +827,6 @@ async function handleSignedUrl(body: any, session: Session | null) {
 
 // ------------------------------------------------------- developer + group code
 
-function safeEqual(a: string, b: string) {
-  if (!a || !b || a.length !== b.length) return false;
-  let r = 0;
-  for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return r === 0;
-}
-
 async function handleDevLogin(body: any) {
   const user = Deno.env.get('DEVELOPER_USERNAME') || '';
   const pass = Deno.env.get('DEVELOPER_PASSWORD') || '';
@@ -883,12 +869,6 @@ async function handleDevStats(session: Session | null) {
     totals: { members, leaders, attendanceToday, attendance7, reports7, pastors, admins, ushers, groupPastors },
     health: { emailsSent7, emailsFailed7, activeSessions },
   } });
-}
-
-function normalizeGhanaPhone(value: unknown): string | null {
-  const digits = String(value || '').replace(/\D/g, '');
-  const local = digits.startsWith('233') && digits.length === 12 ? `0${digits.slice(3)}` : digits;
-  return /^0\d{9}$/.test(local) ? local : null;
 }
 
 interface AdminSmsDispatchResult {
@@ -1894,6 +1874,38 @@ async function handleChurchDeletion(body: any, session: Session | null) {
     return json({ success: false, error: { message: `Church ${church.name} was not deleted.` } }, 409);
   }
 
+  // Clean up any records not covered by older cascade triggers and admin_settings references
+  await Promise.all([
+    admin.from('evangelism_records').delete().ilike('church', church.name),
+    admin.from('church_subscriptions').delete().ilike('church_name', church.name),
+    admin.from('payment_transactions').delete().ilike('church_name', church.name),
+  ]).catch(() => {});
+
+  const { data: bSetting } = await admin.from('admin_settings').select('setting_value').eq('setting_key', 'billing').maybeSingle();
+  if (bSetting?.setting_value && Array.isArray((bSetting.setting_value as any).exemptChurches)) {
+    const filtered = (bSetting.setting_value as any).exemptChurches.filter(
+      (c: string) => String(c || '').trim().toLowerCase() !== church.name.toLowerCase(),
+    );
+    await admin.from('admin_settings').upsert({
+      setting_key: 'billing',
+      setting_value: { ...(bSetting.setting_value as any), exemptChurches: filtered },
+      setting_type: 'json',
+    }, { onConflict: 'setting_key' });
+  }
+
+  const { data: gSetting } = await admin.from('admin_settings').select('setting_value').eq('setting_key', 'branch_goals').maybeSingle();
+  if (gSetting?.setting_value && typeof gSetting.setting_value === 'object') {
+    const nextGoals: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(gSetting.setting_value as Record<string, unknown>)) {
+      if (k.trim().toLowerCase() !== church.name.toLowerCase()) nextGoals[k] = v;
+    }
+    await admin.from('admin_settings').upsert({
+      setting_key: 'branch_goals',
+      setting_value: nextGoals,
+      setting_type: 'json',
+    }, { onConflict: 'setting_key' });
+  }
+
   await admin.from('audit_logs').insert({
     actor: session.user_email || session.role,
     action: `Deleted church branch "${church.name}" and its associated records`,
@@ -2205,13 +2217,54 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
     if (err) return json({ error: err.message }, 400);
 
     if (body.newName && body.newName !== name) {
-      await admin.from('members').update({ church_name: body.newName }).ilike('church_name', name);
-      await admin.from('leaders').update({ church_name: body.newName }).ilike('church_name', name);
-      await admin.from('attendance_records').update({ church_name: body.newName }).ilike('church_name', name);
-      await admin.from('cell_reports').update({ church_name: body.newName }).ilike('church_name', name);
-      await admin.from('church_report_codes').update({ church_name: body.newName }).ilike('church_name', name);
-      await admin.from('church_admin_accounts').update({ church_name: body.newName }).ilike('church_name', name);
-      await admin.from('user_profiles').update({ church_name: body.newName }).ilike('church_name', name);
+      const nextName = String(body.newName).trim();
+      const { error: rpcErr } = await admin.rpc('rename_church_cascade', {
+        p_old_name: name,
+        p_new_name: nextName,
+        p_church_id: id || null,
+      });
+      if (rpcErr) {
+        // Fallback when rename_church_cascade RPC is not yet applied
+        await Promise.all([
+          admin.from('members').update({ church_name: nextName }).ilike('church_name', name),
+          admin.from('leaders').update({ church_name: nextName }).ilike('church_name', name),
+          admin.from('attendance_records').update({ church_name: nextName }).ilike('church_name', name),
+          admin.from('absence_records').update({ church_name: nextName }).ilike('church_name', name),
+          admin.from('evangelism_records').update({ church: nextName }).ilike('church', name),
+          admin.from('cell_reports').update({ church_name: nextName }).ilike('church_name', name),
+          admin.from('church_report_codes').update({ church_name: nextName }).ilike('church_name', name),
+          admin.from('church_admin_accounts').update({ church_name: nextName }).ilike('church_name', name),
+          admin.from('user_profiles').update({ church_name: nextName }).ilike('church_name', name),
+          admin.from('church_subscriptions').update({ church_name: nextName }).ilike('church_name', name),
+          admin.from('payment_transactions').update({ church_name: nextName }).ilike('church_name', name),
+          admin.from('promotion_queue').update({ church_name: nextName }).ilike('church_name', name),
+          admin.from('portal_sessions').update({ church_name: nextName }).ilike('church_name', name),
+          admin.from('sms_campaigns').update({ church_name: nextName }).ilike('church_name', name),
+        ]);
+        const { data: bSet } = await admin.from('admin_settings').select('setting_value').eq('setting_key', 'billing').maybeSingle();
+        if (bSet?.setting_value && Array.isArray((bSet.setting_value as any).exemptChurches)) {
+          const renamedExempt = (bSet.setting_value as any).exemptChurches.map((c: string) =>
+            String(c || '').trim().toLowerCase() === name.toLowerCase() ? nextName : c,
+          );
+          await admin.from('admin_settings').upsert({
+            setting_key: 'billing',
+            setting_value: { ...(bSet.setting_value as any), exemptChurches: renamedExempt },
+            setting_type: 'json',
+          }, { onConflict: 'setting_key' });
+        }
+        const { data: gSet } = await admin.from('admin_settings').select('setting_value').eq('setting_key', 'branch_goals').maybeSingle();
+        if (gSet?.setting_value && typeof gSet.setting_value === 'object') {
+          const renamedGoals: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(gSet.setting_value as Record<string, unknown>)) {
+            renamedGoals[k.trim().toLowerCase() === name.toLowerCase() ? nextName : k] = v;
+          }
+          await admin.from('admin_settings').upsert({
+            setting_key: 'branch_goals',
+            setting_value: renamedGoals,
+            setting_type: 'json',
+          }, { onConflict: 'setting_key' });
+        }
+      }
     }
 
     await log(`Updated church branch "${name || body.newName}"`, 'Church');
@@ -2763,13 +2816,13 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
       { data: allPaid },
       { data: thisMonthPaid },
       { data: activeChurches },
-      { data: monthSubs },
+      { data: billingSetting },
       { data: paymentsPage, count: totalPayments }
     ] = await Promise.all([
       admin.from('payment_transactions').select('amount').eq('status', 'paid').eq('is_test', isTestMode),
-      admin.from('payment_transactions').select('amount').eq('status', 'paid').eq('period', currentPeriod).eq('is_test', isTestMode),
+      admin.from('payment_transactions').select('amount, church_name').eq('status', 'paid').eq('period', currentPeriod).eq('is_test', isTestMode),
       admin.from('churches').select('id, name').neq('status', 'Inactive'),
-      admin.from('church_subscriptions').select('church_name').eq('period', currentPeriod).eq('status', 'paid'),
+      admin.from('admin_settings').select('setting_value').eq('setting_key', 'billing').maybeSingle(),
       admin.from('payment_transactions')
         .select('id, church_name, period, amount, status, is_test, created_at', { count: 'exact' })
         .eq('is_test', isTestMode)
@@ -2780,10 +2833,36 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
     const totalCollected = (allPaid || []).reduce((sum: number, r: any) => sum + (Number(r.amount) || 0), 0);
     const thisMonthCollected = (thisMonthPaid || []).reduce((sum: number, r: any) => sum + (Number(r.amount) || 0), 0);
 
-    const paidChurchesSet = new Set((monthSubs || []).map((r: any) => String(r.church_name || '').toLowerCase()));
-    const totalActive = (activeChurches || []).length;
-    const paidChurchesCount = paidChurchesSet.size;
-    const unpaidChurchesCount = Math.max(0, totalActive - paidChurchesCount);
+    const exemptSet = new Set(
+      (Array.isArray((billingSetting?.setting_value as any)?.exemptChurches)
+        ? (billingSetting?.setting_value as any).exemptChurches
+        : []
+      ).map((c: string) => String(c || '').trim().toLowerCase()).filter(Boolean),
+    );
+
+    const paidChurchesSet = new Set(
+      (thisMonthPaid || []).map((r: any) => String(r.church_name || '').trim().toLowerCase()).filter(Boolean),
+    );
+
+    // Also include church_subscriptions partitioned by is_test when column exists
+    const { data: monthSubs } = await admin
+      .from('church_subscriptions')
+      .select('church_name, is_test')
+      .eq('period', currentPeriod)
+      .eq('status', 'paid');
+    for (const s of monthSubs || []) {
+      const subIsTest = typeof (s as any).is_test === 'boolean' ? (s as any).is_test : false;
+      if (subIsTest === isTestMode && s.church_name) {
+        paidChurchesSet.add(String(s.church_name).trim().toLowerCase());
+      }
+    }
+
+    const activeList = (activeChurches || []).map((c: any) => String(c.name || '').trim().toLowerCase()).filter(Boolean);
+    const totalActive = activeList.length;
+    const exemptChurchesCount = activeList.filter((name: string) => exemptSet.has(name)).length;
+    const billableChurches = activeList.filter((name: string) => !exemptSet.has(name));
+    const paidChurchesCount = billableChurches.filter((name: string) => paidChurchesSet.has(name)).length;
+    const unpaidChurchesCount = Math.max(0, billableChurches.length - paidChurchesCount);
 
     return json({
       success: true,
@@ -2795,6 +2874,7 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
         currentPeriod,
         currentPeriodLabel: formatPeriodLabel(currentPeriod),
         totalChurches: totalActive,
+        exemptChurchesCount,
         paidChurchesCount,
         unpaidChurchesCount,
         payments: (paymentsPage || []).map((p: any) => ({
@@ -2826,7 +2906,9 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
 
     const { data: bSetting } = await admin.from('admin_settings').select('setting_value').eq('setting_key', 'billing').maybeSingle();
     const settings: BillingSettings = { ...DEFAULT_BILLING_SETTINGS, ...(bSetting?.setting_value || {}) };
-    const defaultGhs = settings.monthlyFee ?? calculateGhsFee(settings.monthlyFeeUsd ?? 50);
+    const defaultGhs = settings.monthlyFeeUsd !== undefined
+      ? calculateGhsFee(settings.monthlyFeeUsd)
+      : (settings.monthlyFee ?? calculateGhsFee(50));
     const amount = body.amount !== undefined && body.amount !== null && !Number.isNaN(Number(body.amount))
       ? Math.max(0, Number(body.amount))
       : defaultGhs;
@@ -2844,6 +2926,7 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
       period,
       amount,
       status: 'paid',
+      is_test: false,
       paid_at: paidAt,
       payment_reference: reference,
       updated_at: paidAt,
@@ -2854,12 +2937,13 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
       church_name: canonicalChurch,
       period,
       amount,
-      phone: 'Manual Entry',
-      network: method,
+      channel: method,
+      masked_phone: 'Manual Entry',
       external_ref: reference,
       moolre_reference: note ? `${reference} (${note})` : reference,
       status: 'paid',
       is_test: false,
+      payer_email: session?.user_email || null,
       created_at: paidAt,
       updated_at: paidAt,
     });
@@ -2874,29 +2958,6 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
 async function handleFeatureMatrix() {
   const { data } = await admin.from('admin_settings').select('setting_value').eq('setting_key', 'feature_matrix').maybeSingle();
   return json({ data: data?.setting_value || null });
-}
-
-async function handleCheckGroupCode(body: any) {
-  const code = Deno.env.get('GROUP_PASTOR_CODE') || '';
-  return json({ valid: safeEqual(String(body?.code || '').trim().toUpperCase(), code.toUpperCase()) });
-}
-
-async function handleClaimGroupPastor(body: any) {
-  const code = Deno.env.get('GROUP_PASTOR_CODE') || '';
-  if (!safeEqual(String(body?.code || '').trim().toUpperCase(), code.toUpperCase())) {
-    return json({ success: false, error: 'Invalid group pastor code.' }, 403);
-  }
-  const email = String(body?.email || '').trim().toLowerCase();
-  if (!email) return json({ success: false, error: 'Email required.' }, 400);
-  // Only a freshly registered, not-yet-confirmed pastor account can be promoted.
-  const { data: row } = await admin.from('user_profiles').select('id, role, admin_verified, created_at')
-    .ilike('email', email).maybeSingle();
-  if (!row || row.role !== 'Church Pastor' || Date.now() - new Date(row.created_at).getTime() > 30 * 60000) {
-    return json({ success: false, error: 'Pastor account not found.' }, 404);
-  }
-  await admin.from('user_profiles').update({ role: 'Superadmin' }).eq('id', row.id);
-  await admin.from('audit_logs').insert({ actor: 'System', action: `Group pastor appointed via group code: ${email}`, category: 'System', icon: 'verified' });
-  return json({ success: true });
 }
 
 async function handleBillingStatus(session: Session | null, body: any) {
@@ -3233,6 +3294,8 @@ Deno.serve(async (req) => {
         return await handleMnotifyUserAction(body, session, req);
       case 'mergeLeaders':
         return await handleMergeLeaders(body, session);
+      case 'mergeMembers':
+        return await handleMergeMembers(admin, json, body, session);
       case 'mnotifyScheduledPoll': {
         const expected = Deno.env.get('MNOTIFY_POLL_SECRET')?.trim();
         if (!expected || req.headers.get('x-mnotify-poll-secret') !== expected) {
@@ -3255,12 +3318,21 @@ Deno.serve(async (req) => {
       case 'checkGroupCode': {
         const limited = await rateLimit(req, 'group-code', 10, 600, corsHeaders, undefined, true);
         if (limited) return limited;
-        return await handleCheckGroupCode(body);
+        return await handleCheckGroupCode(json, body);
       }
+      case 'verifyRegistrationCode': {
+        const limited = await rateLimit(req, 'reg-code', 15, 600, corsHeaders, undefined, true);
+        if (limited) return limited;
+        return await handleVerifyRegistrationCode(admin, json, body);
+      }
+      case 'saveEvangelismRecords':
+        return await handleSaveEvangelismRecords(admin, json, body, session);
+      case 'updateEvangelismRecord':
+        return await handleUpdateEvangelismRecord(admin, json, body, session);
       case 'claimGroupPastor': {
         const limited = await rateLimit(req, 'group-claim', 10, 600, corsHeaders, undefined, true);
         if (limited) return limited;
-        return await handleClaimGroupPastor(body);
+        return await handleClaimGroupPastor(admin, json, body);
       }
       case 'billingStatus':
         return await handleBillingStatus(session, body);

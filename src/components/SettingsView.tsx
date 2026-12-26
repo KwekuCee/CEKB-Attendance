@@ -27,6 +27,7 @@ import { ReportCodesPanel } from './ReportCodesPanel';
 import { UshersPanel } from './UshersPanel';
 import { BillingReceiptsPanel } from './BillingReceiptsPanel';
 import { Button } from './Button';
+import { ActionDialog } from './ActionDialog';
 import { rawPortal } from '../lib/rawPortal';
 import { estimateSmsCost } from '../lib/smsPricing';
 import { MemberPhoto } from './MemberPhoto';
@@ -136,7 +137,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const profilePhotoInput = useRef<HTMLInputElement>(null);
 
   // Other Superadmin states
-  const [securityCode, setSecurityCode] = useState('YOM26');
+  const [securityCode, setSecurityCode] = useState('');
   const [autoBackupEnabled, setAutoBackupEnabled] = useState(true);
   const [globalServiceList, setGlobalServiceList] = useState<string[]>([
     'Sunday Service',
@@ -466,7 +467,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       });
 
       await saveAllAdminSettingsToSupabase({
-        securityCode,
+        ...(securityCode.trim() ? { securityCode: securityCode.trim() } : {}),
         hqEmail: cleanEmail,
         autoBackupEnabled,
         serviceTypes: globalServiceList,
@@ -1512,6 +1513,7 @@ function SenderSmsWorkspace() {
   const [codeKind, setCodeKind] = useState<'member' | 'leader'>('member');
   const [codePicked, setCodePicked] = useState<Set<string>>(new Set());
   const [codeSearch, setCodeSearch] = useState('');
+  const [smsConfirm, setSmsConfirm] = useState<{ title: string; message: string; confirmLabel: string; onConfirm: () => void } | null>(null);
 
   useEffect(() => {
     void rawPortal({ action: 'mnotifyUser', op: 'contacts' }).then((r: any) => { if (r?.success) setContacts(r.contacts || []); });
@@ -1562,11 +1564,9 @@ function SenderSmsWorkspace() {
     if (next.has(key)) next.delete(key); else next.add(key);
     setter(next);
   };
-  const sendCodes = async () => {
+  const executeSendCodes = async () => {
     if (!selectedSenderId) return;
     const ids = [...codePicked];
-    const label = ids.length ? `${ids.length} selected ${codeKind}(s)` : `all ${codeKind}s with a phone number`;
-    if (!window.confirm(`Send each person their ${codeKind} code by SMS to ${label}?`)) return;
     setBusy(true); setError(''); setNotice('');
     try {
       const result = await rawPortal({ action: 'mnotifyUser', op: 'sendCodes', kind: codeKind, ids: ids.length ? ids : undefined, senderIdRequestId: selectedSenderId });
@@ -1576,6 +1576,20 @@ function SenderSmsWorkspace() {
       }
       else setError(result?.error?.message || 'Codes were not sent.');
     } catch { setError('Could not reach the SMS service.'); } finally { setBusy(false); }
+  };
+  const sendCodes = () => {
+    if (!selectedSenderId) return;
+    const ids = [...codePicked];
+    const label = ids.length ? `${ids.length} selected ${codeKind}(s)` : `all ${codeKind}s with a phone number`;
+    setSmsConfirm({
+      title: 'Send Access Codes by SMS',
+      message: `Send each person their ${codeKind} code by SMS to ${label}?`,
+      confirmLabel: 'Send Codes',
+      onConfirm: () => {
+        setSmsConfirm(null);
+        void executeSendCodes();
+      },
+    });
   };
   const estimate = estimateSmsCost(message, validRecipients.length, Number(dashboard?.unitRate || 0));
   const verifiedSenders = (dashboard?.senderIds || []).filter((item: any) => item.status === 'verified');
@@ -1622,12 +1636,8 @@ function SenderSmsWorkspace() {
     setBusy(false);
   };
 
-  const sendSms = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const executeSendSms = async () => {
     if (!selectedSenderId || !message.trim() || !validRecipients.length) return;
-    const confirmMessage =
-      `${validRecipients.length} recipient(s), ${estimate.pagesPerMessage} page(s) each, ${estimate.totalPages} total pages, estimated ${estimate.estimatedCost} credits. Continue?`;
-    if (!window.confirm(confirmMessage)) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -1662,6 +1672,22 @@ function SenderSmsWorkspace() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const sendSms = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!selectedSenderId || !message.trim() || !validRecipients.length) return;
+    const confirmMessage =
+      `${validRecipients.length} recipient(s), ${estimate.pagesPerMessage} page(s) each, ${estimate.totalPages} total pages, estimated ${estimate.estimatedCost} credits. Continue?`;
+    setSmsConfirm({
+      title: 'Confirm SMS Dispatch',
+      message: confirmMessage,
+      confirmLabel: 'Send SMS Now',
+      onConfirm: () => {
+        setSmsConfirm(null);
+        void executeSendSms();
+      },
+    });
   };
 
   const refreshCampaign = async (id: string) => {
@@ -1903,6 +1929,15 @@ function SenderSmsWorkspace() {
       )}
       {notice && <p role="status" className="rounded-xl bg-muted/60 p-3 text-sm">{notice}</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      <ActionDialog
+        open={Boolean(smsConfirm)}
+        title={smsConfirm?.title || 'Confirm'}
+        message={smsConfirm?.message || ''}
+        confirmLabel={smsConfirm?.confirmLabel || 'Continue'}
+        busy={busy}
+        onCancel={() => setSmsConfirm(null)}
+        onConfirm={() => smsConfirm?.onConfirm()}
+      />
     </section>
   );
 }

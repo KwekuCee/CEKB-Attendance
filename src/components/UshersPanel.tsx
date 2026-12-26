@@ -3,6 +3,7 @@ import { PasswordInput } from './PasswordInput';
 import { getSupabase } from '../lib/supabase';
 import { useToast } from '../context/ToastContext';
 import { loadLocalStore, saveLocalStore } from '../lib/portalDb';
+import { ActionDialog } from './ActionDialog';
 
 /** Branch admins and pastors create usher accounts that can only scan and record check-ins. */
 export const UshersPanel: React.FC<{ church: string; canAppointAdmins?: boolean }> = ({ church, canAppointAdmins = false }) => {
@@ -13,6 +14,7 @@ export const UshersPanel: React.FC<{ church: string; canAppointAdmins?: boolean 
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [role, setRole] = useState<'Usher' | 'Church Admin'>('Usher');
+  const [removingStaff, setRemovingStaff] = useState<any | null>(null);
 
   const load = async () => {
     if (!church) return;
@@ -145,8 +147,8 @@ export const UshersPanel: React.FC<{ church: string; canAppointAdmins?: boolean 
     load();
   };
 
-  const remove = async (u: any) => {
-    if (!window.confirm(`Remove ${u.full_name || u.email}?`)) return;
+  const executeRemove = async (u: any) => {
+    setRemovingStaff(null);
 
     // 1. Remove from local store
     try {
@@ -263,7 +265,7 @@ export const UshersPanel: React.FC<{ church: string; canAppointAdmins?: boolean 
                   {u.role || 'Usher'}
                 </span>
                 <button
-                  onClick={() => remove(u)}
+                  onClick={() => setRemovingStaff(u)}
                   className="text-rose-600 hover:text-rose-800 font-semibold p-1 hover:bg-rose-50 rounded cursor-pointer transition-colors"
                   title="Remove staff account"
                 >
@@ -274,6 +276,18 @@ export const UshersPanel: React.FC<{ church: string; canAppointAdmins?: boolean 
           ))
         )}
       </div>
+
+      <ActionDialog
+        open={Boolean(removingStaff)}
+        title="Remove Staff Account"
+        message={`Remove ${removingStaff?.full_name || removingStaff?.email || 'this account'} from ${church}? They will no longer be able to sign in.`}
+        confirmLabel="Remove Account"
+        tone="destructive"
+        onCancel={() => setRemovingStaff(null)}
+        onConfirm={() => {
+          if (removingStaff) void executeRemove(removingStaff);
+        }}
+      />
     </div>
   );
 };

@@ -2,11 +2,14 @@
 import { getPortalToken, runLocalPortal } from './portalDb';
 import { isAccessDenied } from './billingAccess';
 
-const LOVABLE_SUPABASE_URL = 'https://bouwuqpzplazpwuwyphq.supabase.co';
-const CUSTOM_URL = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) || (typeof process !== 'undefined' && process.env?.VITE_SUPABASE_URL) || '';
-const BASE_URL = CUSTOM_URL || LOVABLE_SUPABASE_URL;
-const URL = `${BASE_URL}/functions/v1/portal-db`;
-const KEY = (typeof import.meta !== 'undefined' && (import.meta.env?.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env?.VITE_SUPABASE_ANON_KEY)) || (typeof process !== 'undefined' && (process.env?.VITE_SUPABASE_PUBLISHABLE_KEY || process.env?.VITE_SUPABASE_ANON_KEY)) || '';
+import {
+  buildSupabaseFunctionHeaders,
+  getSupabaseFunctionUrl,
+  SUPABASE_DEFAULT_ANON_KEY,
+} from './supabaseConfig';
+
+const URL = getSupabaseFunctionUrl('portal-db');
+const KEY = SUPABASE_DEFAULT_ANON_KEY;
 const ALLOW_LOCAL_FALLBACK =
   (typeof import.meta !== 'undefined' && import.meta.env?.VITE_ENABLE_LOCAL_PORTAL !== 'false') &&
   (typeof process !== 'undefined' && process.env?.VITE_ENABLE_LOCAL_PORTAL !== 'false');
@@ -66,14 +69,10 @@ export async function rawPortal(payload: Record<string, unknown>, token?: string
   }
   try {
     const t = token ?? getPortalToken();
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      ...(t ? { 'x-portal-session': t } : {}),
-    };
-    if (KEY) {
-      headers['apikey'] = KEY;
-      headers['Authorization'] = `Bearer ${KEY}`;
-    }
+    const headers = buildSupabaseFunctionHeaders(
+      t ? { 'x-portal-session': t } : {},
+      KEY,
+    );
     const res = await fetch(URL, {
       method: 'POST',
       headers,

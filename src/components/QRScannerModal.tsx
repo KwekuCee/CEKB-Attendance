@@ -4,6 +4,7 @@ import type jsQRType from 'jsqr';
 import { Member, AttendanceRecord, ViewType } from '../types';
 import { useToast } from '../context/ToastContext';
 import { Button } from './Button';
+import { flushOfflineAttendance, getOfflineAttendance } from '../lib/supabaseService';
 
 // Lazy dynamic loader for jsQR to keep bundle size small and load on-demand
 let jsQRInstance: typeof jsQRType | null = null;
@@ -76,6 +77,62 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
   // Kiosk mode: a device left at the entrance keeps scanning on its own.
   const [kiosk, setKiosk] = useState(() => localStorage.getItem('cekb_kiosk') === '1');
   useEffect(() => { localStorage.setItem('cekb_kiosk', kiosk ? '1' : '0'); }, [kiosk]);
+
+  // Offline check-in queue awareness & manual sync control for ushers
+  const [offlinePendingCount, setOfflinePendingCount] = useState(() => getOfflineAttendance().length);
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
+  const [syncingOffline, setSyncingOffline] = useState(false);
+
+  useEffect(() => {
+    const refreshQueue = () => setOfflinePendingCount(getOfflineAttendance().length);
+    const handleOnline = async () => {
+      setIsOnline(true);
+      refreshQueue();
+      const sent = await flushOfflineAttendance();
+      if (sent > 0) {
+        toast.showSuccess('Offline Check-Ins Synced', `${sent} queued scan${sent === 1 ? '' : 's'} uploaded.`);
+      }
+      refreshQueue();
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+      refreshQueue();
+    };
+    window.addEventListener('cekb-offline-change', refreshQueue);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('cekb-offline-change', refreshQueue);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [toast]);
+
+  const handleManualOfflineSync = async () => {
+    if (syncingOffline) return;
+    if (!isOnline) {
+      toast.showError('Still offline', 'Reconnect to the internet to upload queued check-ins.');
+      return;
+    }
+    setSyncingOffline(true);
+    try {
+      const sent = await flushOfflineAttendance();
+      const remaining = getOfflineAttendance().length;
+      setOfflinePendingCount(remaining);
+      if (sent > 0) {
+        toast.showSuccess(
+          'Pending Check-Ins Synced',
+          remaining === 0
+            ? `${sent} offline scan${sent === 1 ? '' : 's'} uploaded.`
+            : `${sent} uploaded; ${remaining} still pending.`
+        );
+      } else if (remaining > 0) {
+        toast.showError('Sync delayed', `${remaining} scan${remaining === 1 ? '' : 's'} could not upload yet. They remain safely queued.`);
+      }
+    } finally {
+      setSyncingOffline(false);
+    }
+  };
   const beep = (ok: boolean) => {
     try {
       const Ctx = (window as any).AudioContext || (window as any).webkitAudioContext;
@@ -479,6 +536,31 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
             >
               {kiosk ? 'Entrance mode ON — scans continue automatically' : 'Entrance mode: keep scanning automatically'}
             </button>
+
+            {(offlinePendingCount > 0 || !isOnline) && (
+              <div className="bg-amber-950/80 border border-amber-500/40 rounded-xl p-3 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-amber-200 truncate">
+                    {!isOnline ? 'Offline Mode Active' : `${offlinePendingCount} Pending Check-In${offlinePendingCount === 1 ? '' : 's'}`}
+                  </p>
+                  <p className="text-[11px] text-amber-300/90">
+                    {offlinePendingCount > 0
+                      ? `${offlinePendingCount} scan${offlinePendingCount === 1 ? '' : 's'} saved safely on device`
+                      : 'New scans will queue automatically'}
+                  </p>
+                </div>
+                {offlinePendingCount > 0 && (
+                  <Button
+                    variant="inverse"
+                    className="text-xs px-3 py-1.5 shrink-0"
+                    disabled={!isOnline || syncingOffline}
+                    onClick={handleManualOfflineSync}
+                  >
+                    {syncingOffline ? 'Syncing…' : 'Sync Pending'}
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>

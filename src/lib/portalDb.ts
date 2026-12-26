@@ -4,11 +4,14 @@
 // the small slice of the Supabase query builder the app uses and sends each
 // query to the server, which checks the signed-in session before touching data.
 
-const LOVABLE_SUPABASE_URL = 'https://bouwuqpzplazpwuwyphq.supabase.co';
-const CUSTOM_SUPABASE_URL = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) || (typeof process !== 'undefined' && process.env?.VITE_SUPABASE_URL) || '';
-const BASE_URL = CUSTOM_SUPABASE_URL || LOVABLE_SUPABASE_URL;
-const FUNCTIONS_BASE = `${BASE_URL}/functions/v1/portal-db`;
-const ANON_KEY = (typeof import.meta !== 'undefined' && (import.meta.env?.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env?.VITE_SUPABASE_ANON_KEY)) || (typeof process !== 'undefined' && (process.env?.VITE_SUPABASE_PUBLISHABLE_KEY || process.env?.VITE_SUPABASE_ANON_KEY)) || '';
+import {
+  buildSupabaseFunctionHeaders,
+  getSupabaseFunctionUrl,
+  SUPABASE_DEFAULT_ANON_KEY,
+} from './supabaseConfig';
+
+const FUNCTIONS_BASE = getSupabaseFunctionUrl('portal-db');
+const ANON_KEY = SUPABASE_DEFAULT_ANON_KEY;
 
 import { supabase as cloudClient } from '../integrations/supabase/client';
 import { isAccessDenied } from './billingAccess';
@@ -346,6 +349,163 @@ export async function runLocalPortal(payload: Record<string, any>, explicitToken
   if (action === 'checkGroupCode') {
     const code = String(payload.code || '').trim().toUpperCase();
     return { valid: code === 'GROUP26' || code === 'CEKB-GROUP' };
+  }
+
+  if (action === 'verifyRegistrationCode') {
+    const code = String(payload.code || '').trim().toUpperCase();
+    if (!code) return { valid: false, scope: null };
+    if (code === 'GROUP26' || code === 'CEKB-GROUP') {
+      return { valid: true, scope: 'group' };
+    }
+    const storedCode = getSetting('security_code') || getSetting('securityCode');
+    const expected = String(
+      typeof storedCode === 'string'
+        ? storedCode
+        : (storedCode && typeof storedCode === 'object' ? (storedCode as any).code : '') || 'YOM26',
+    ).trim().toUpperCase();
+    return { valid: code === expected, scope: code === expected ? 'registration' : null };
+  }
+
+  if (action === 'saveEvangelismRecords') {
+    if (!session) return { error: { message: 'Please sign in to save evangelism records.' } };
+    if (!['Leader', 'Church Pastor', 'Church Admin', 'Superadmin', 'Developer'].includes(session.role)) {
+      return { error: { message: 'Your account cannot modify evangelism records.' } };
+    }
+    const rawList = Array.isArray(payload.records) ? payload.records : (payload.record ? [payload.record] : []);
+    const isGlobal = session.role === 'Superadmin' || session.role === 'Developer';
+    const existing = store.tables.evangelism_records || [];
+    const byId = new Map<string, any>();
+    for (const r of existing) if (r?.id) byId.set(r.id, r);
+    const now = new Date().toISOString();
+    for (const item of rawList) {
+      if (!item || typeof item !== 'object') continue;
+      const churchName = isGlobal ? String(item.church || session.church_name || '').trim() : String(session.church_name || '').trim();
+      const ch = (store.tables.churches || []).find((c: any) => String(c.name || '').toLowerCase() === churchName.toLowerCase());
+      const id = String(item.id || `ev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+      byId.set(id, {
+        id,
+        full_name: item.fullName || item.full_name || '',
+        phone: item.phone || '',
+        gender: item.gender || null,
+        location: item.location || null,
+        date_won: item.dateWon || item.date_won || now.slice(0, 10),
+        leader_id: item.leaderId || item.leader_id || null,
+        leader_name: item.leaderName || item.leader_name || session.user_name || 'Leader',
+        cell_or_pcf_name: item.cellOrPcfName || item.cell_or_pcf_name || null,
+        church: churchName,
+        church_name: churchName,
+        church_id: ch?.id || session.church_id || null,
+        notes: item.notes || null,
+        status: item.status || 'Soul Won',
+        member_id: item.memberId || item.member_id || null,
+        created_at: item.createdAt || item.created_at || now,
+        updated_at: now,
+      });
+    }
+    store.tables.evangelism_records = Array.from(byId.values());
+    saveLocalStore(store);
+    return { success: true, count: rawList.length };
+  }
+
+  if (action === 'updateEvangelismRecord') {
+    if (!session) return { error: { message: 'Please sign in to update evangelism records.' } };
+    if (!['Leader', 'Church Pastor', 'Church Admin', 'Superadmin', 'Developer'].includes(session.role)) {
+      return { error: { message: 'Your account cannot update evangelism records.' } };
+    }
+    const id = String(payload.id || '').trim();
+    const updates = payload.updates && typeof payload.updates === 'object' ? payload.updates : {};
+    const list = store.tables.evangelism_records || [];
+    const target = list.find((r: any) => r.id === id);
+    if (target) {
+      if (updates.status !== undefined) target.status = updates.status;
+      if (updates.memberId !== undefined) target.member_id = updates.memberId;
+      if (updates.notes !== undefined) target.notes = updates.notes;
+      if (updates.fullName !== undefined) target.full_name = updates.fullName;
+      if (updates.phone !== undefined) target.phone = updates.phone;
+      target.updated_at = new Date().toISOString();
+      saveLocalStore(store);
+    }
+    return { success: true };
+  }
+
+  if (action === 'mergeMembers') {
+    if (!session || !['Superadmin', 'Church Admin', 'Church Pastor'].includes(session.role)) {
+      return { error: { message: 'Only church admins, pastors and the group account can merge members.' } };
+    }
+    const primaryId = String(payload.primaryId || '').trim();
+    const duplicateId = String(payload.duplicateId || '').trim();
+    if (!primaryId || !duplicateId || primaryId === duplicateId) {
+      return { error: { message: 'Choose two different members to merge.' } };
+    }
+    const membersList = store.tables.members || [];
+    const primary = membersList.find((m: any) => m.id === primaryId);
+    const duplicate = membersList.find((m: any) => m.id === duplicateId);
+    if (!primary || !duplicate) {
+      return { error: { message: 'Member record not found.' } };
+    }
+    if (session.role !== 'Superadmin') {
+      const own = String(session.church_name || '').trim().toLowerCase();
+      if (
+        String(primary.church_name || '').trim().toLowerCase() !== own ||
+        String(duplicate.church_name || '').trim().toLowerCase() !== own
+      ) {
+        return { error: { message: 'You can only merge duplicate members within your own church.' } };
+      }
+    }
+
+    const attList = store.tables.attendance_records || [];
+    const primaryKeys = new Set(
+      attList
+        .filter((r: any) => r.member_id === primaryId)
+        .map((r: any) => `${String(r.attendance_date || '')}|${String(r.service_type || '').trim().toLowerCase()}`),
+    );
+    let movedAttendance = 0;
+    let dedupedAttendance = 0;
+    store.tables.attendance_records = attList.filter((r: any) => {
+      if (r.member_id !== duplicateId) return true;
+      const k = `${String(r.attendance_date || '')}|${String(r.service_type || '').trim().toLowerCase()}`;
+      if (primaryKeys.has(k)) {
+        dedupedAttendance += 1;
+        return false;
+      }
+      primaryKeys.add(k);
+      r.member_id = primaryId;
+      r.member_name = primary.full_name;
+      movedAttendance += 1;
+      return true;
+    });
+
+    const totalServices = Math.max(
+      primaryKeys.size,
+      Number(primary.service_count || 0),
+      Number(duplicate.service_count || 0),
+    );
+    primary.phone = primary.phone || duplicate.phone || null;
+    primary.email = primary.email || duplicate.email || null;
+    primary.dob = primary.dob || duplicate.dob || null;
+    primary.location = primary.location || duplicate.location || null;
+    primary.foundation_class = Math.max(Number(primary.foundation_class || 0), Number(duplicate.foundation_class || 0));
+    primary.service_count = totalServices;
+    primary.status = totalServices >= 2 || primary.status === 'General Member' || duplicate.status === 'General Member'
+      ? 'General Member'
+      : 'First Timer';
+    primary.updated_at = new Date().toISOString();
+
+    for (const ev of store.tables.evangelism_records || []) {
+      if (ev.member_id === duplicateId) ev.member_id = primaryId;
+    }
+
+    store.tables.members = membersList.filter((m: any) => m.id !== duplicateId);
+    saveLocalStore(store);
+    return {
+      success: true,
+      primaryId,
+      duplicateId,
+      movedAttendance,
+      dedupedAttendance,
+      serviceCount: totalServices,
+      status: primary.status,
+    };
   }
 
   if (action === 'claimGroupPastor') {
@@ -1151,20 +1311,45 @@ export async function runLocalPortal(payload: Record<string, any>, explicitToken
         if (payload.zone !== undefined) ch.zone = String(payload.zone).trim();
         if (payload.status !== undefined) ch.status = String(payload.status);
 
-        // If name changed, rename across all tables
+        // If name changed, rename across all tables & admin_settings
         if (payload.newName && payload.newName !== oldName) {
+          const nextName = String(payload.newName).trim();
+          const oldLower = String(oldName || '').trim().toLowerCase();
           const rename = (item: any) => {
-            if (item?.church_name === oldName) item.church_name = payload.newName;
-            if (item?.church === oldName) item.church = payload.newName;
+            if (!item) return;
+            if (String(item.church_name || '').trim().toLowerCase() === oldLower) item.church_name = nextName;
+            if (String(item.church || '').trim().toLowerCase() === oldLower) item.church = nextName;
           };
           (store.tables.members || []).forEach(rename);
           (store.tables.leaders || []).forEach(rename);
           (store.tables.attendance_records || []).forEach(rename);
           (store.tables.absence_records || []).forEach(rename);
+          (store.tables.evangelism_records || []).forEach(rename);
           (store.tables.cell_reports || []).forEach(rename);
           (store.tables.church_report_codes || []).forEach(rename);
           (store.tables.church_admin_accounts || []).forEach(rename);
           (store.tables.user_profiles || []).forEach(rename);
+          (store.tables.church_subscriptions || []).forEach(rename);
+          (store.tables.payment_transactions || []).forEach(rename);
+          (store.tables.promotion_queue || []).forEach(rename);
+          (store.tables.portal_sessions || []).forEach(rename);
+          (store.tables.sms_campaigns || []).forEach(rename);
+
+          const billing = getSetting('billing');
+          if (billing && Array.isArray(billing.exemptChurches)) {
+            billing.exemptChurches = billing.exemptChurches.map((c: string) =>
+              String(c || '').trim().toLowerCase() === oldLower ? nextName : c,
+            );
+          }
+          const goals = getSetting('branch_goals');
+          if (goals && typeof goals === 'object') {
+            for (const k of Object.keys(goals)) {
+              if (k.trim().toLowerCase() === oldLower) {
+                goals[nextName] = goals[k];
+                if (k !== nextName) delete goals[k];
+              }
+            }
+          }
         }
       }
       saveLocalStore(store);
@@ -1240,6 +1425,32 @@ export async function runLocalPortal(payload: Record<string, any>, explicitToken
       }
       if (store.tables.service_types) {
         store.tables.service_types = store.tables.service_types.filter((s: any) => s.is_global || !matchesTarget(s));
+      }
+      if (store.tables.evangelism_records) {
+        store.tables.evangelism_records = store.tables.evangelism_records.filter((e: any) => !matchesTarget(e));
+      }
+      if (store.tables.church_subscriptions) {
+        store.tables.church_subscriptions = store.tables.church_subscriptions.filter((s: any) => !matchesTarget(s));
+      }
+      if (store.tables.payment_transactions) {
+        store.tables.payment_transactions = store.tables.payment_transactions.filter((p: any) => !matchesTarget(p));
+      }
+      if (store.tables.sms_campaigns) {
+        store.tables.sms_campaigns = store.tables.sms_campaigns.filter((c: any) => !matchesTarget(c));
+      }
+      if (targetName) {
+        const billing = getSetting('billing');
+        if (billing && Array.isArray(billing.exemptChurches)) {
+          billing.exemptChurches = billing.exemptChurches.filter(
+            (c: string) => String(c || '').trim().toLowerCase() !== targetName.toLowerCase(),
+          );
+        }
+        const goals = getSetting('branch_goals');
+        if (goals && typeof goals === 'object') {
+          for (const k of Object.keys(goals)) {
+            if (k.trim().toLowerCase() === targetName.toLowerCase()) delete goals[k];
+          }
+        }
       }
       if (store.tables.user_profiles) {
         store.tables.user_profiles = store.tables.user_profiles.filter((u: any) => {
@@ -1519,15 +1730,29 @@ export async function runLocalPortal(payload: Record<string, any>, explicitToken
       );
       const thisMonthPaid = allPaid.filter((t: any) => t.period === currentPeriod);
       const activeChurches = (store.tables.churches || []).filter((c: any) => c.status !== 'Inactive');
-      const monthSubs = (store.tables.church_subscriptions || []).filter((s: any) => s.period === currentPeriod && s.status === 'paid');
+      const bSettings = { ...DEFAULT_BILLING_SETTINGS, ...(getSetting('billing') || {}) };
+      const exemptSet = new Set(
+        (Array.isArray(bSettings.exemptChurches) ? bSettings.exemptChurches : [])
+          .map((c: string) => String(c || '').trim().toLowerCase())
+          .filter(Boolean),
+      );
+      const monthSubs = (store.tables.church_subscriptions || []).filter(
+        (s: any) => s.period === currentPeriod && s.status === 'paid' && Boolean(s.is_test) === isTestMode,
+      );
 
       const totalCollected = allPaid.reduce((sum: number, r: any) => sum + (Number(r.amount) || 0), 0);
       const thisMonthCollected = thisMonthPaid.reduce((sum: number, r: any) => sum + (Number(r.amount) || 0), 0);
 
-      const paidChurchesSet = new Set(monthSubs.map((r: any) => String(r.church_name || '').toLowerCase()));
-      const totalActive = activeChurches.length;
-      const paidChurchesCount = paidChurchesSet.size;
-      const unpaidChurchesCount = Math.max(0, totalActive - paidChurchesCount);
+      const paidChurchesSet = new Set<string>([
+        ...thisMonthPaid.map((r: any) => String(r.church_name || '').trim().toLowerCase()),
+        ...monthSubs.map((r: any) => String(r.church_name || '').trim().toLowerCase()),
+      ].filter(Boolean));
+      const activeNames = activeChurches.map((c: any) => String(c.name || '').trim().toLowerCase()).filter(Boolean);
+      const totalActive = activeNames.length;
+      const exemptChurchesCount = activeNames.filter((n: string) => exemptSet.has(n)).length;
+      const billableNames = activeNames.filter((n: string) => !exemptSet.has(n));
+      const paidChurchesCount = billableNames.filter((n: string) => paidChurchesSet.has(n)).length;
+      const unpaidChurchesCount = Math.max(0, billableNames.length - paidChurchesCount);
 
       const filteredTransactions = (store.tables.payment_transactions || []).filter(
         (t: any) => Boolean(t.is_test) === isTestMode
@@ -1547,6 +1772,7 @@ export async function runLocalPortal(payload: Record<string, any>, explicitToken
           currentPeriod,
           currentPeriodLabel: formatPeriodLabel(currentPeriod),
           totalChurches: totalActive,
+          exemptChurchesCount,
           paidChurchesCount,
           unpaidChurchesCount,
           payments: paymentsPage.map((p: any) => ({
@@ -1929,14 +2155,10 @@ export async function callPortal<T = any>(payload: Record<string, unknown>): Pro
   }
   try {
     const token = getPortalToken();
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      ...(token ? { 'x-portal-session': token } : {}),
-    };
-    if (ANON_KEY) {
-      headers['apikey'] = ANON_KEY;
-      headers['Authorization'] = `Bearer ${ANON_KEY}`;
-    }
+    const headers = buildSupabaseFunctionHeaders(
+      token ? { 'x-portal-session': token } : {},
+      ANON_KEY,
+    );
     const res = await fetch(FUNCTIONS_BASE, {
       method: 'POST',
       headers,
@@ -2104,13 +2326,7 @@ export const portalDb = {
         if (res?.success && res.token) setPortalToken(res.token);
         return { data: { success: !!res?.success, user: res?.user, error: res?.error, email: res?.email }, error: null };
       }
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-      if (ANON_KEY) {
-        headers['apikey'] = ANON_KEY;
-        headers['Authorization'] = `Bearer ${ANON_KEY}`;
-      }
+      const headers = buildSupabaseFunctionHeaders({}, ANON_KEY);
       try {
         const res = await fetch(FUNCTIONS_BASE, {
           method: 'POST',

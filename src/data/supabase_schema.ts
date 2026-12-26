@@ -15,7 +15,7 @@ BEGIN
         'email_send_log', 'email_send_state',
         'email_unsubscribe_tokens', 'suppressed_emails', 'app_cron_tokens', 'sms_templates',
         'sender_id_requests', 'sender_id_status_history', 'admin_alerts', 'sms_campaigns', 'sms_recipients',
-        'church_subscriptions', 'payment_transactions'
+        'church_subscriptions', 'payment_transactions', 'evangelism_records'
     ]
     LOOP
         IF to_regclass(format('public.%I', table_name)) IS NULL THEN
@@ -125,6 +125,7 @@ CREATE TABLE IF NOT EXISTS public.sms_campaigns (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_email TEXT NOT NULL,
     user_name TEXT,
+    church_id UUID REFERENCES public.churches(id) ON DELETE SET NULL,
     church_name TEXT,
     sender_id_request_id UUID NOT NULL REFERENCES public.sender_id_requests(id),
     sender_name TEXT NOT NULL,
@@ -165,11 +166,12 @@ ON CONFLICT (setting_key) DO NOTHING;
 const MOOLRE_BILLING_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS public.church_subscriptions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    church_id UUID,
+    church_id UUID REFERENCES public.churches(id) ON DELETE SET NULL,
     church_name TEXT NOT NULL,
     period TEXT NOT NULL,
     amount NUMERIC(10, 2) NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'paid', 'failed')),
+    is_test BOOLEAN NOT NULL DEFAULT false,
     paid_at TIMESTAMPTZ,
     payment_reference TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -254,14 +256,11 @@ CREATE TABLE IF NOT EXISTS public.churches (
     members_count INT NOT NULL DEFAULT 0,
     status VARCHAR(50) NOT NULL DEFAULT 'Active',
     zone VARCHAR(100) NOT NULL DEFAULT 'Zone 1 (Korle Bu)',
-    service_start_times JSONB NOT NULL DEFAULT '{"Sunday Service":"08:00","Midweek Service":"18:00"}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-ALTER TABLE public.churches
-    ADD COLUMN IF NOT EXISTS service_start_times JSONB NOT NULL
-    DEFAULT '{"Sunday Service":"08:00","Midweek Service":"18:00"}'::jsonb;
+ALTER TABLE public.churches DROP COLUMN IF EXISTS service_start_times;
 
 -- 3. USER PROFILES
 CREATE TABLE IF NOT EXISTS public.user_profiles (
@@ -371,6 +370,9 @@ CREATE TABLE IF NOT EXISTS public.service_types (
     church_id UUID REFERENCES public.churches(id) ON DELETE CASCADE,
     name VARCHAR(255) NOT NULL,
     description TEXT,
+    start_time TEXT,
+    close_time TEXT,
+    late_after_minutes INTEGER NOT NULL DEFAULT 15,
     is_global BOOLEAN DEFAULT TRUE,
     is_active BOOLEAN DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -402,6 +404,10 @@ CREATE TABLE IF NOT EXISTS public.attendance_records (
 ALTER TABLE public.attendance_records
     ADD COLUMN IF NOT EXISTS is_late BOOLEAN NOT NULL DEFAULT FALSE;
 
+CREATE UNIQUE INDEX IF NOT EXISTS idx_attendance_records_unique_daily
+    ON public.attendance_records (member_id, attendance_date, LOWER(TRIM(service_type)))
+    WHERE member_id IS NOT NULL;
+
 -- 9. ABSENCE RECORDS
 CREATE TABLE IF NOT EXISTS public.absence_records (
     id UUID NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
@@ -413,6 +419,9 @@ CREATE TABLE IF NOT EXISTS public.absence_records (
     service_date DATE NOT NULL,
     reason TEXT,
     note TEXT,
+    follow_up_status TEXT DEFAULT 'Pending',
+    assigned_leader_id UUID REFERENCES public.leaders(id) ON DELETE SET NULL,
+    assigned_leader_name TEXT,
     recorded_by TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

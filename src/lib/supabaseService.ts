@@ -14,6 +14,11 @@ import {
 import type { ServiceSchedule } from '../utils/serviceTiming';
 import { decodeFollowUpNote, type FollowUpStatus } from '../utils/followUpUtils';
 import type { BranchGoal } from '../utils/goalsAndTree';
+import {
+  readOfflineQueue,
+  enqueueOfflineCheckIn,
+  flushOfflineQueue
+} from './offlineQueue';
 
 export const SESSION_STORAGE_KEY = 'gcyc_auth_session';
 
@@ -465,7 +470,10 @@ export async function fetchAttendanceFromSupabase(): Promise<AttendanceRecord[] 
   }
 }
 
-export async function saveAttendanceToSupabase(record: AttendanceRecord): Promise<boolean> {
+export async function saveAttendanceToSupabase(
+  record: AttendanceRecord,
+  options?: { skipOfflineQueue?: boolean }
+): Promise<boolean> {
   const client = getSupabase();
   if (!client) return false;
 
@@ -502,46 +510,47 @@ export async function saveAttendanceToSupabase(record: AttendanceRecord): Promis
     if (error) {
       console.warn('Supabase saveAttendance error:', error.message);
       const msg = String(error.message || '').toLowerCase();
-      if (!navigator.onLine || msg.includes('fetch') || msg.includes('network')) queueOfflineAttendance(record);
+      if (!options?.skipOfflineQueue && (!navigator.onLine || msg.includes('fetch') || msg.includes('network'))) {
+        queueOfflineAttendance(record);
+      }
       return false;
     }
     return true;
   } catch (err) {
     console.error('Error in saveAttendanceToSupabase:', err);
-    queueOfflineAttendance(record);
+    if (!options?.skipOfflineQueue) queueOfflineAttendance(record);
     return false;
   }
 }
 
-// ---- Offline check-ins: kept on the device and sent once the connection returns.
-const OFFLINE_KEY = 'cekb_offline_attendance';
+// ---- Offline check-ins: crash-safe transactional queue with daily deduplication.
+const notifyOfflineChange = () => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('cekb-offline-change'));
+  }
+};
 
 export function getOfflineAttendance(): AttendanceRecord[] {
-  try { return JSON.parse(localStorage.getItem(OFFLINE_KEY) || '[]'); } catch { return []; }
+  return readOfflineQueue();
 }
 
 function queueOfflineAttendance(record: AttendanceRecord) {
-  const list = getOfflineAttendance().filter(r => r.id !== record.id);
-  list.push(record);
-  localStorage.setItem(OFFLINE_KEY, JSON.stringify(list));
-  window.dispatchEvent(new Event('cekb-offline-change'));
+  enqueueOfflineCheckIn(record, undefined, notifyOfflineChange);
 }
 
 let flushing = false;
 export async function flushOfflineAttendance(): Promise<number> {
-  if (flushing || !navigator.onLine) return 0;
-  const pending = getOfflineAttendance();
-  if (!pending.length) return 0;
+  if (flushing || (typeof navigator !== 'undefined' && !navigator.onLine)) return 0;
   flushing = true;
-  localStorage.setItem(OFFLINE_KEY, '[]');
-  let sent = 0;
   try {
-    for (const r of pending) if (await saveAttendanceToSupabase(r)) sent++; // failures re-queue themselves
+    const result = await flushOfflineQueue(
+      record => saveAttendanceToSupabase(record, { skipOfflineQueue: true }),
+      { onNotify: notifyOfflineChange }
+    );
+    return result.sent;
   } finally {
     flushing = false;
-    window.dispatchEvent(new Event('cekb-offline-change'));
   }
-  return sent;
 }
 
 export async function deleteAttendanceFromSupabase(recordId: string): Promise<boolean> {
@@ -2066,3 +2075,25 @@ export async function fetchChurchBillingHistory(): Promise<ChurchBillingHistoryR
   if (res?.success) return res;
   return { success: false, error: res?.error?.message || res?.error || 'Could not load billing history.' };
 }
+
+export async function mergeMembersInSupabase(
+  primaryId: string,
+  duplicateId: string,
+): Promise<{
+  success: boolean;
+  movedAttendance?: number;
+  dedupedAttendance?: number;
+  serviceCount?: number;
+  status?: string;
+  error?: string;
+}> {
+  try {
+    const token = getPortalToken();
+    const res = await rawPortal({ action: 'mergeMembers', primaryId, duplicateId }, token);
+    if (res?.success) return res;
+    return { success: false, error: res?.error?.message || res?.error || 'Could not merge duplicate members.' };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Could not merge duplicate members.' };
+  }
+}
+

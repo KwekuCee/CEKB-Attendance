@@ -13,18 +13,22 @@ import { Button } from './Button';
 import { CellReportForm } from './CellReportForm';
 import { rawPortal } from '../lib/rawPortal';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { findExistingChurchMember, generateMemberId } from '../utils/idUtils';
+import { getGroupNamesForLeader } from '../utils/analyticsUtils';
 
 interface PublicPortalProps {
   members: Member[];
   leaders: Leader[];
   churches: ChurchBranch[];
   churchAdmins?: ChurchAdminAccount[];
+  attendanceRecords?: AttendanceRecord[];
   serviceTypes?: Array<{ id: string; name: string; active?: boolean }> | string[];
   onConfirmAttendance: (record: AttendanceRecord) => void;
   onAddLeader: (leader: Leader) => void;
   onAddChurchAdmin: (admin: ChurchAdminAccount, branch: ChurchBranch) => void;
   onLoginSuccess: (user: AuthSessionUser) => void;
   onAddMember: (member: Member) => void;
+  onUpdateMember?: (member: Member) => void;
 }
 
 export const PublicPortal: React.FC<PublicPortalProps> = ({
@@ -32,12 +36,14 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
   leaders,
   churches,
   churchAdmins = [],
+  attendanceRecords = [],
   serviceTypes = [],
   onConfirmAttendance,
   onAddLeader,
   onAddChurchAdmin,
   onLoginSuccess,
   onAddMember,
+  onUpdateMember,
 }) => {
   // A dedicated /cell-report address opens the weekly report sheet straight away,
   // so a subdomain can be pointed at it for leaders.
@@ -75,7 +81,6 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
             pcfCount: 0,
             cellCount: 0,
             bsctCount: 0,
-            createdWithAuthCode: 'YOM26'
           });
         }
       }
@@ -84,7 +89,7 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
     return Array.from(map.values()).filter(c => c && c.name && c.status !== 'Suspended' && !c.isGroup);
   }, [churches, churchAdmins]);
 
-  // Leader self-registration offers active church branches registered with YOM26 on the platform
+  // Leader self-registration offers active church branches registered on the platform
   const adminRegisteredChurches = useMemo(() => {
     return effectiveChurches;
   }, [effectiveChurches]);
@@ -201,6 +206,7 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
   const [admError, setAdmError] = useState('');
   const [admSuccessMsg, setAdmSuccessMsg] = useState('');
   const [isSubmittingAdmin, setIsSubmittingAdmin] = useState(false);
+  const [attError, setAttError] = useState('');
 
   // --- 4. Admin Sign In State ---
   const [loginIdentifier, setLoginIdentifier] = useState('');
@@ -272,126 +278,162 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
   const handleSelfAttendanceSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmittingAttendance) return;
+    setAttError('');
     if (!attFullName.trim() || !attPhone.trim()) {
-      alert('Please fill in your Full Name and Contact Phone Number.');
+      setAttError('Please fill in your Full Name and Contact Phone Number.');
+      return;
+    }
+    if (!attChurch) {
+      setAttError('Please select your church branch before checking in.');
       return;
     }
     setIsSubmittingAttendance(true);
     try {
-
-    // Determine invitedBy name
-    let invitedByName = 'Self-Walkin / Self Invited';
-    if (attInvitedByLeaderId !== 'self_invite') {
-      const foundL = leaders.find((l) => l.id === attInvitedByLeaderId);
-      if (foundL) {
-        invitedByName = foundL.fullName;
+      // Determine invitedBy leader and real PCF/Cell hierarchy
+      let invitedByName = 'Self-Walkin / Self Invited';
+      let matchedLeader: Leader | undefined;
+      if (attInvitedByLeaderId !== 'self_invite') {
+        matchedLeader = leaders.find((l) => l.id === attInvitedByLeaderId);
+        if (matchedLeader) {
+          invitedByName = matchedLeader.fullName;
+        }
       }
-    }
 
-    // Resolve occupation (support custom occupation if "Other" is selected)
-    const resolvedOccupation = attOccupation === 'Other'
-      ? (attOtherOccupation.trim() || 'Other')
-      : attOccupation;
+      // Resolve occupation (support custom occupation if "Other" is selected)
+      const resolvedOccupation = attOccupation === 'Other'
+        ? (attOtherOccupation.trim() || 'Other')
+        : attOccupation;
 
-    const resolvedEducation = attEducation === 'Other'
-      ? (attOtherEducation.trim() || 'Other')
-      : attEducation;
+      const resolvedEducation = attEducation === 'Other'
+        ? (attOtherEducation.trim() || 'Other')
+        : attEducation;
 
-    const foundationClassNum = parseFoundationClassNumber(attFoundationClass);
+      const foundationClassNum = parseFoundationClassNumber(attFoundationClass);
 
-    // Check if member already exists by name & phone
-    const normalizedInputName = (attFullName || '').trim().toLowerCase();
-    const normalizedInputPhone = (attPhone || '').trim();
-    let existingMember = members.find(
-      (m) => m && ((m.fullName || '').toLowerCase() === normalizedInputName || (m.phone && m.phone === normalizedInputPhone))
-    );
-
-    if (!existingMember) {
-      existingMember = {
-        id: `CE-${Math.floor(1000 + Math.random() * 9000)}`,
-        fullName: attFullName.trim(),
-        phone: attPhone.trim(),
-        email: attEmail.trim() || undefined,
-        dob: attDob || undefined,
-        role: 'Member',
-        occupation: resolvedOccupation,
-        education: resolvedEducation,
-        gender: attGender,
-        maritalStatus: attMaritalStatus,
-        location: attLocation,
+      // Strictly scope existing member lookup to the selected church branch
+      const foundExisting = findExistingChurchMember(members, {
+        fullName: attFullName,
+        phone: attPhone,
         church: attChurch,
-        invitedBy: invitedByName,
-        invitedByLeaderId: attInvitedByLeaderId !== 'self_invite' ? attInvitedByLeaderId : undefined,
-        joinDate: new Date().toISOString().slice(0, 10),
-        initials: (attFullName || 'Member').split(' ').filter(Boolean).map((n) => n[0]).join('').toUpperCase().slice(0, 2) || 'MB',
-        serviceCount: 1,
-        foundationClass: foundationClassNum,
-        status: 'General Member',
-      };
-      if (attPhotoFile) {
-        const storedPath = await uploadMemberPhoto(existingMember.id, attPhotoFile);
-        if (storedPath) existingMember.photoUrl = storedPath;
-      }
-      onAddMember(existingMember);
-    } else {
-      // Update existing member's location, occupation, education, and foundation class
-      existingMember.location = attLocation;
-      existingMember.occupation = resolvedOccupation;
-      existingMember.education = resolvedEducation;
-      existingMember.gender = attGender;
-      existingMember.maritalStatus = attMaritalStatus;
-      existingMember.foundationClass = foundationClassNum;
-      if (attPhotoFile) {
-        const storedPath = await uploadMemberPhoto(existingMember.id, attPhotoFile);
-        if (storedPath) existingMember.photoUrl = storedPath;
-      }
-    }
+      });
 
-    const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-    const record: AttendanceRecord = {
-      id: `ATT-${Date.now()}`,
-      memberId: existingMember.id,
-      memberName: existingMember.fullName,
-      memberRole: existingMember.role,
-      serviceType: attServiceType,
-      timestamp,
-      date: new Date().toISOString().slice(0, 10),
-      verifiedBy: 'Self Check-In Portal',
-      status: 'Confirmed',
-      church: attChurch,
-      checkInMethod: 'Self Check-In',
-      leaderName: invitedByName || existingMember.invitedBy || 'Direct / Self',
-      pcfName: invitedByName ? `${invitedByName}'s Cell / PCF` : 'General PCF'
-    };
-
-    onConfirmAttendance(record);
-    setAttSuccessPass(record);
-
-    // Auto-generate and download QR pass
-    const passDataUrl = await generateAndDownloadQrPass(existingMember, attChurch, attServiceType, timestamp);
-
-    // Best-effort notify the church admin by email; never block the UI on this.
-    sendAttendanceEmailToChurchAdmin({
-      churchName: attChurch,
-      memberName: existingMember.fullName,
-      memberId: existingMember.id,
-      serviceType: attServiceType,
-      timestamp,
-      qrPassBase64: passDataUrl || undefined,
-    }).catch(() => {});
-
-    // Always leave a copy in the attendee's own inbox when they gave an email.
-    if (existingMember.email) {
-      sendQrPassEmails([
-        {
-          id: existingMember.id,
-          name: existingMember.fullName,
-          email: existingMember.email,
+      let activeMember: Member;
+      if (!foundExisting) {
+        activeMember = {
+          id: generateMemberId('CE'),
+          fullName: attFullName.trim(),
+          phone: attPhone.trim(),
+          email: attEmail.trim() || undefined,
+          dob: attDob || undefined,
+          role: 'Member',
+          occupation: resolvedOccupation,
+          education: resolvedEducation,
+          gender: attGender,
+          maritalStatus: attMaritalStatus,
+          location: attLocation,
           church: attChurch,
-        },
-      ]).catch(() => {});
-    }
+          invitedBy: invitedByName,
+          invitedByLeaderId: attInvitedByLeaderId !== 'self_invite' ? attInvitedByLeaderId : undefined,
+          joinDate: new Date().toISOString().slice(0, 10),
+          initials: (attFullName || 'Member').split(' ').filter(Boolean).map((n) => n[0]).join('').toUpperCase().slice(0, 2) || 'MB',
+          serviceCount: 1,
+          foundationClass: foundationClassNum,
+          status: 'General Member',
+        };
+        if (attPhotoFile) {
+          const storedPath = await uploadMemberPhoto(activeMember.id, attPhotoFile);
+          if (storedPath) activeMember = { ...activeMember, photoUrl: storedPath };
+        }
+        onAddMember(activeMember);
+      } else {
+        // Persist returning member profile edits immutably instead of mutating React state
+        let nextPhotoUrl = foundExisting.photoUrl;
+        if (attPhotoFile) {
+          const storedPath = await uploadMemberPhoto(foundExisting.id, attPhotoFile);
+          if (storedPath) nextPhotoUrl = storedPath;
+        }
+        activeMember = {
+          ...foundExisting,
+          phone: attPhone.trim() || foundExisting.phone,
+          email: attEmail.trim() || foundExisting.email,
+          dob: attDob || foundExisting.dob,
+          location: attLocation || foundExisting.location,
+          occupation: resolvedOccupation || foundExisting.occupation,
+          education: resolvedEducation || foundExisting.education,
+          gender: attGender || foundExisting.gender,
+          maritalStatus: attMaritalStatus || foundExisting.maritalStatus,
+          foundationClass: foundationClassNum,
+          photoUrl: nextPhotoUrl,
+        };
+        onUpdateMember?.(activeMember);
+      }
+
+      const today = new Date().toISOString().slice(0, 10);
+      const existingCheckInToday = attendanceRecords.find(
+        (a) =>
+          a &&
+          a.memberId === activeMember.id &&
+          (a.serviceType || '').toLowerCase() === (attServiceType || '').toLowerCase() &&
+          (a.date || '').slice(0, 10) === today,
+      );
+
+      if (existingCheckInToday) {
+        setAttSuccessPass(existingCheckInToday);
+        await generateAndDownloadQrPass(activeMember, attChurch, attServiceType, existingCheckInToday.timestamp);
+        return;
+      }
+
+      const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const resolvedLeader = matchedLeader || (activeMember.invitedByLeaderId ? leaders.find((l) => l.id === activeMember.invitedByLeaderId) : undefined);
+      const hierarchyGroups = getGroupNamesForLeader(resolvedLeader?.id, leaders);
+      const resolvedPcfName =
+        [hierarchyGroups.className, hierarchyGroups.cellName, hierarchyGroups.pcfName].filter(Boolean).join(' • ') ||
+        resolvedLeader?.cellOrPcfName ||
+        'General PCF';
+
+      const record: AttendanceRecord = {
+        id: `ATT-${Date.now()}`,
+        memberId: activeMember.id,
+        memberName: activeMember.fullName,
+        memberRole: activeMember.role,
+        serviceType: attServiceType,
+        timestamp,
+        date: today,
+        verifiedBy: 'Self Check-In Portal',
+        status: 'Confirmed',
+        church: attChurch,
+        checkInMethod: 'Self Check-In',
+        leaderName: resolvedLeader?.fullName || activeMember.invitedBy || invitedByName || 'Direct / Self',
+        pcfName: resolvedPcfName,
+      };
+
+      onConfirmAttendance(record);
+      setAttSuccessPass(record);
+
+      // Auto-generate and download QR pass
+      const passDataUrl = await generateAndDownloadQrPass(activeMember, attChurch, attServiceType, timestamp);
+
+      // Best-effort notify the church admin by email; never block the UI on this.
+      sendAttendanceEmailToChurchAdmin({
+        churchName: attChurch,
+        memberName: activeMember.fullName,
+        memberId: activeMember.id,
+        serviceType: attServiceType,
+        timestamp,
+        qrPassBase64: passDataUrl || undefined,
+      }).catch(() => {});
+
+      // Always leave a copy in the attendee's own inbox when they gave an email.
+      if (activeMember.email) {
+        sendQrPassEmails([
+          {
+            id: activeMember.id,
+            name: activeMember.fullName,
+            email: activeMember.email,
+            church: attChurch,
+          },
+        ]).catch(() => {});
+      }
     } finally {
       setIsSubmittingAttendance(false);
     }
@@ -403,8 +445,9 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
     setLdrError('');
     setLdrSuccessMsg('');
 
-    // REQUIRED AUTH CODE VALIDATION
-    if (ldrAuthCode.trim().toUpperCase() !== 'YOM26') {
+    // REQUIRED AUTH CODE VALIDATION (checked on the server)
+    const ldrCodeCheck = await rawPortal({ action: 'verifyRegistrationCode', code: ldrAuthCode.trim() });
+    if (!ldrCodeCheck?.valid) {
       setLdrError('Invalid Authentication Code! Please enter a valid security code.');
       return;
     }
@@ -522,17 +565,14 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
     setAdmError('');
     setAdmSuccessMsg('');
 
-    // REQUIRED AUTH CODE VALIDATION — the group pastor code is checked on the server.
+    // REQUIRED AUTH CODE VALIDATION — both registration and group pastor codes are checked on the server.
     const enteredCode = admAuthCode.trim().toUpperCase();
-    let isGroupPastorCode = false;
-    if (enteredCode !== 'YOM26') {
-      const check = await rawPortal({ action: 'checkGroupCode', code: enteredCode });
-      isGroupPastorCode = !!check?.valid;
-      if (!isGroupPastorCode) {
-        setAdmError('Invalid Authentication Code! Please enter a valid security code.');
-        return;
-      }
+    const codeCheck = await rawPortal({ action: 'verifyRegistrationCode', code: enteredCode });
+    if (!codeCheck?.valid) {
+      setAdmError('Invalid Authentication Code! Please enter a valid security code.');
+      return;
     }
+    const isGroupPastorCode = codeCheck.scope === 'group';
 
     if (
       !admFullName.trim() ||
@@ -561,7 +601,6 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
       pcfCount: 0,
       cellCount: 0,
       bsctCount: 0,
-      createdWithAuthCode: 'YOM26',
       isGroup: false,
     };
 
@@ -881,6 +920,12 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
               </motion.div>
             ) : (
               <form onSubmit={handleSelfAttendanceSubmit} className="space-y-4">
+                {attError && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2">
+                    <span className="material-symbols-outlined text-[16px]">error</span>
+                    <span>{attError}</span>
+                  </div>
+                )}
                 <h4 className="portal-form-section">Personal details</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>

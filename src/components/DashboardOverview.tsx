@@ -33,6 +33,7 @@ interface DashboardOverviewProps {
   onSelectMemberForCard: (member: Member) => void;
   onUpdateServiceTypes?: (serviceTypes: Array<{ id: string; name: string; active: boolean }>) => void;
   onImported?: (newMembers: Member[], newLeaders: Leader[]) => void;
+  onMembersMerged?: (primaryId: string, duplicateId: string) => void;
 }
 
 export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
@@ -46,7 +47,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   onNavigate,
   onSelectMemberForCard,
   serviceTypes = [],
-  onImported
+  onImported,
+  onMembersMerged
 }) => {
   const isSuperadmin = user.role === 'Superadmin';
   const resolvedChurch = (() => {
@@ -1109,7 +1111,13 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         leaders={branchLeaders}
       />
 
-      <InsightsPanel members={branchMembers} leaders={branchLeaders} attendanceRecords={isSuperadmin ? attendanceRecords : attendanceRecords.filter(r => (r.church || '').toLowerCase() === currentChurchName.toLowerCase())} isGroupView={isSuperadmin} />
+      <InsightsPanel
+        members={branchMembers}
+        leaders={branchLeaders}
+        attendanceRecords={isSuperadmin ? attendanceRecords : attendanceRecords.filter(r => (r.church || '').toLowerCase() === currentChurchName.toLowerCase())}
+        isGroupView={isSuperadmin}
+        onMembersMerged={onMembersMerged}
+      />
 
 
 

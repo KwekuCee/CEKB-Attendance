@@ -46,11 +46,14 @@ import {
   fetchAuditLogsFromSupabase,
   saveAuditLogToSupabase,
   fetchSuperadminProfileFromSupabase,
+  fetchServiceSchedulesFromSupabase,
   getStoredSession,
   saveStoredSession,
   clearStoredSession,
   signOutFromSupabase
 } from './lib/supabaseService';
+import { computeLateArrival, ServiceSchedule } from './utils/serviceTiming';
+import { generateMemberId } from './utils/idUtils';
 
 
 import { Sidebar } from './components/Sidebar';
@@ -143,7 +146,16 @@ export default function App() {
     { id: 'srv-2', name: 'Midweek Service', active: true },
     { id: 'srv-3', name: 'Special Service', active: true },
   ]);
+  const [serviceSchedules, setServiceSchedules] = useState<ServiceSchedule[]>([]);
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
+
+  useEffect(() => {
+    fetchServiceSchedulesFromSupabase()
+      .then((list) => {
+        if (Array.isArray(list) && list.length > 0) setServiceSchedules(list);
+      })
+      .catch(() => {});
+  }, []);
   const [billingStatus, setBillingStatus] = useState<BillingStatus | null>(null);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
 
@@ -432,8 +444,22 @@ export default function App() {
 
   const handleConfirmAttendance = (record: AttendanceRecord) => {
     const today = new Date().toISOString().slice(0, 10);
+    const targetDate = (record.date || today).slice(0, 10);
+
+    // Prevent same-day duplicate check-in for the same member and service
+    const isDuplicate = attendanceRecords.some(
+      (a) =>
+        a &&
+        a.memberId === record.memberId &&
+        (a.serviceType || '').toLowerCase() === (record.serviceType || '').toLowerCase() &&
+        (a.date || '').slice(0, 10) === targetDate,
+    );
+    if (isDuplicate) {
+      return;
+    }
+
     const memberForRecord = members.find(
-      m => m && (m.id === record.memberId || (m.fullName || '').toLowerCase() === (record.memberName || '').toLowerCase())
+      m => m && (m.id === record.memberId || ((m.fullName || '').toLowerCase() === (record.memberName || '').toLowerCase() && (!record.church || (m.church || '').toLowerCase() === record.church.toLowerCase())))
     );
     const recordLeader = memberForRecord?.invitedByLeaderId
       ? leaders.find(l => l.id === memberForRecord.invitedByLeaderId)
@@ -441,21 +467,32 @@ export default function App() {
     const groups = getGroupNamesForLeader(recordLeader?.id, leaders);
     const groupLabel = [groups.className, groups.cellName, groups.pcfName].filter(Boolean).join(' • ');
 
+    let resolvedIsLate = record.isLate;
+    if (typeof resolvedIsLate !== 'boolean') {
+      const matchedSchedule = serviceSchedules.find(
+        (s) => s && (s.name || '').trim().toLowerCase() === (record.serviceType || '').trim().toLowerCase(),
+      );
+      resolvedIsLate = computeLateArrival({
+        checkInTime: record.timestamp,
+        schedule: matchedSchedule,
+      }).isLate;
+    }
+
     const enrichedRecord: AttendanceRecord = {
       ...record,
-      date: record.date || today,
+      date: targetDate,
+      isLate: resolvedIsLate,
       leaderName: record.leaderName || recordLeader?.fullName || memberForRecord?.invitedBy,
       pcfName: record.pcfName || groupLabel || 'General PCF',
     };
 
     saveAttendanceToSupabase(enrichedRecord);
 
-
     // Ensure member exists/is saved in that church's member database
     setMembers(prev => {
       const recMemberName = (record.memberName || '').toLowerCase();
       const existingIndex = prev.findIndex(
-        m => m && (m.id === record.memberId || (m.fullName || '').toLowerCase() === recMemberName)
+        m => m && (m.id === record.memberId || ((m.fullName || '').toLowerCase() === recMemberName && (!record.church || (m.church || '').toLowerCase() === record.church.toLowerCase())))
       );
 
       if (existingIndex >= 0) {
@@ -479,7 +516,7 @@ export default function App() {
         return updated;
       } else {
         const newMember: Member = {
-          id: record.memberId || `CE-${Math.floor(2000 + Math.random() * 8000)}`,
+          id: record.memberId || generateMemberId('CE'),
           fullName: record.memberName,
           phone: '+233 24 000 0000',
           role: record.memberRole || 'Member',
@@ -693,6 +730,72 @@ export default function App() {
     );
   };
 
+  const handleMembersMerged = (primaryId: string, duplicateId: string) => {
+    const primary = members.find(m => m.id === primaryId);
+    const duplicate = members.find(m => m.id === duplicateId);
+    if (!primary || !duplicate) return;
+
+    const mergedAttendance: AttendanceRecord[] = [];
+    const seenPrimaryKeys = new Set<string>();
+    const keyOf = (a: AttendanceRecord) =>
+      `${(a.date || '').slice(0, 10)}|${(a.serviceType || 'Sunday Service').trim().toLowerCase()}`;
+
+    // Keep primary records first
+    attendanceRecords.forEach(a => {
+      if (a.memberId === primaryId) {
+        seenPrimaryKeys.add(keyOf(a));
+        mergedAttendance.push(a);
+      }
+    });
+    // Re-point non-conflicting duplicate attendance and keep other members untouched
+    attendanceRecords.forEach(a => {
+      if (a.memberId === primaryId) return;
+      if (a.memberId === duplicateId) {
+        const k = keyOf(a);
+        if (!seenPrimaryKeys.has(k)) {
+          seenPrimaryKeys.add(k);
+          mergedAttendance.push({ ...a, memberId: primaryId, memberName: primary.fullName });
+        }
+      } else {
+        mergedAttendance.push(a);
+      }
+    });
+
+    const primaryVisits = mergedAttendance.filter(a => a.memberId === primaryId).length;
+    const totalServices = Math.max(primaryVisits, (primary.serviceCount || 0) + (duplicate.serviceCount || 0));
+    const mergedFoundation = Math.max(primary.foundationClass || 0, duplicate.foundationClass || 0);
+    const mergedPrimary: Member = {
+      ...primary,
+      phone: primary.phone || duplicate.phone,
+      email: primary.email || duplicate.email,
+      dob: primary.dob || duplicate.dob,
+      location: primary.location || duplicate.location,
+      occupation: primary.occupation || duplicate.occupation,
+      invitedBy: primary.invitedBy || duplicate.invitedBy,
+      invitedByLeaderId: primary.invitedByLeaderId || duplicate.invitedByLeaderId,
+      foundationClass: mergedFoundation > 0 ? mergedFoundation : (totalServices >= 2 ? 1 : primary.foundationClass),
+      serviceCount: totalServices,
+      status: totalServices >= 2 ? 'General Member' : primary.status,
+      joinDate:
+        primary.joinDate && duplicate.joinDate
+          ? (duplicate.joinDate < primary.joinDate ? duplicate.joinDate : primary.joinDate)
+          : (primary.joinDate || duplicate.joinDate),
+    };
+
+    setAttendanceRecords(mergedAttendance);
+    setMembers(prev =>
+      prev
+        .filter(m => m.id !== duplicateId)
+        .map(m => (m.id === primaryId ? mergedPrimary : m))
+    );
+    pushLog(
+      `Merged duplicate member '${duplicate.fullName}' (${duplicateId}) into '${primary.fullName}' (${primaryId})`,
+      'merge_type',
+      'Member',
+      primary.church
+    );
+  };
+
   const handleUpdateChurch = (updated: ChurchBranch) => {
     setChurches(prev => prev.map(c => (c.id === updated.id ? updated : c)));
     saveChurchToSupabase(updated);
@@ -823,9 +926,11 @@ export default function App() {
         churches={churches}
         leaders={leaders}
         churchAdmins={churchAdmins}
+        attendanceRecords={attendanceRecords}
         serviceTypes={serviceTypes}
         onLoginSuccess={handleLoginSuccess}
         onAddMember={handleAddMember}
+        onUpdateMember={handleUpdateMember}
         onAddLeader={handleAddLeader}
         onAddChurchAdmin={handleAddChurchAdmin}
         onConfirmAttendance={handleConfirmAttendance}
@@ -976,6 +1081,7 @@ export default function App() {
                   onSelectMemberForCard={setSelectedMemberForCard}
                   onUpdateServiceTypes={setServiceTypes}
                   onImported={handleImported}
+                  onMembersMerged={handleMembersMerged}
                 />
               )}
               {currentView === 'dashboard' && (
