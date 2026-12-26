@@ -110,6 +110,7 @@ Deno.serve(async (req: Request) => {
 
     const sendResult = await sendGmail({
       to: adminRow.admin_email,
+      fromName: String(memberRow.church_name || '').trim() || undefined,
       subject: `Self Check-In: ${String(memberRow.full_name || memberName).replace(/[\r\n]/g, ' ').slice(0, 80)} — ${String(memberRow.church_name).replace(/[\r\n]/g, ' ')}`,
       html: `
         <div style="font-family: sans-serif; color: #0f172a;">

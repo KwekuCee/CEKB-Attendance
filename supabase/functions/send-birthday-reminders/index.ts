@@ -102,8 +102,16 @@ Deno.serve(async (req) => {
         )
         .join('');
 
+      const uniqueChurches = Array.from(
+        new Set(
+          bucket.people
+            .map((p: any) => String(p.church_name || '').trim())
+            .filter(Boolean),
+        ),
+      );
       const res = await sendGmail({
         to: email,
+        fromName: uniqueChurches.length === 1 ? uniqueChurches[0] : 'Gracecity Youth Church',
         subject: `Birthday tomorrow: ${bucket.people.length} to celebrate`,
         html: `<p>Hello ${esc(bucket.name)},</p>
 <p>The following ${bucket.people.length === 1 ? 'person is' : 'people are'} celebrating a birthday tomorrow:</p>

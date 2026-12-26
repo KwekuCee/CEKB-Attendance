@@ -158,6 +158,7 @@ Deno.serve(async (req) => {
 
       const result = await sendMail({
         to: r.email.trim(),
+        fromName: String(r.church || '').trim() || undefined,
         subject: `Your attendance code (${String(r.id).replace(/[\r\n]/g, '')})`,
         html: passHtml(r),
       });

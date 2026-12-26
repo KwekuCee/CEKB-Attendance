@@ -1,7 +1,8 @@
 // Sends email through the connected Gmail account via the Lovable connector gateway.
 
 const GATEWAY_URL = 'https://connector-gateway.lovable.dev/google_mail/gmail/v1';
-const MAIL_FROM = 'CE Korle Bu <support@gcycattendance.online>';
+const SYSTEM_SENDER_NAME = 'Gracecity Youth Church';
+const MAIL_ADDRESS = 'support@gcycattendance.online';
 
 const b64 = (s: string) =>
   btoa(Array.from(new TextEncoder().encode(s), (b) => String.fromCharCode(b)).join(''));
@@ -26,8 +27,14 @@ export interface SendGmailOptions {
 function buildRaw(opts: SendGmailOptions): string {
   const to = Array.isArray(opts.to) ? opts.to.join(', ') : opts.to;
   const boundary = `bnd_${crypto.randomUUID().replace(/-/g, '')}`;
+  const safeFromName = String(opts.fromName || SYSTEM_SENDER_NAME)
+    .replace(/[\r\n"\\<>]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80) || SYSTEM_SENDER_NAME;
+  const fromHeader = `${/[^A-Za-z0-9 _.'-]/.test(safeFromName) ? `"${safeFromName}"` : safeFromName} <${MAIL_ADDRESS}>`;
   const lines: string[] = [
-    `From: ${MAIL_FROM}`,
+    `From: ${fromHeader}`,
     `To: ${to}`,
     `Subject: ${header(opts.subject)}`,
     'Reply-To: support@gcycattendance.online',

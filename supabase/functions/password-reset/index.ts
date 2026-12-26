@@ -91,6 +91,7 @@ Deno.serve(async (req) => {
 
       const sendResult = await sendGmail({
         to: email,
+        fromName: 'Gracecity Youth Church',
         subject: 'Set a new password for your account',
         html: `<p>Hello,</p>
 <p>You asked to set a new password for your account.</p>

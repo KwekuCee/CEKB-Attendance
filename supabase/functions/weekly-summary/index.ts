@@ -52,8 +52,8 @@ Deno.serve(async (req) => {
   // Gentle reminder to each leader who has not sent a report this week.
   if (cfg.reportReminders) for (const r of rows) for (const l of r.missing as any[]) {
     if (!l.email) continue;
-    await sendMail({ to: l.email, subject: 'Reminder: your weekly cell report', html: `<h2 style="color:#1d4ed8;margin:0 0 8px">Hello ${esc(l.full_name)},</h2><p>We haven't received your cell report for the past week yet. Please submit it from the <strong>Submit Cell Report</strong> button on <a href="https://gcycattendance.online">gcycattendance.online</a>.</p><p>Thank you for serving!</p>` });
+    await sendMail({ to: l.email, fromName: String(r.name || '').trim() || undefined, subject: 'Reminder: your weekly cell report', html: `<h2 style="color:#1d4ed8;margin:0 0 8px">Hello ${esc(l.full_name)},</h2><p>We haven't received your cell report for the past week yet. Please submit it from the <strong>Submit Cell Report</strong> button on <a href="https://gcycattendance.online">gcycattendance.online</a>.</p><p>Thank you for serving!</p>` });
   }
-  if (cfg.weeklySummary) for (const s of supers || []) if (s.email && (await sendMail({ to: s.email, subject: 'CEKB weekly summary', html })).ok) sent++;
+  if (cfg.weeklySummary) for (const s of supers || []) if (s.email && (await sendMail({ to: s.email, fromName: 'Gracecity Youth Church', subject: 'Gracecity Youth Church weekly summary', html })).ok) sent++;
   return json({ success: true, sent, branches: rows.length });
 });

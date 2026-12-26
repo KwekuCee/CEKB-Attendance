@@ -36,10 +36,10 @@ const EMAIL_TEMPLATES: Record<string, React.ComponentType<any>> = {
 }
 
 // Configuration
-const SITE_NAME = "CE Korle Bu"
+const SITE_NAME = "Gracecity Youth Church"
 const SENDER_DOMAIN = "notify.gcycattendance.online"
 const ROOT_DOMAIN = "gcycattendance.online"
-const MAIL_FROM = "CE Korle Bu <support@gcycattendance.online>"
+const MAIL_FROM = "Gracecity Youth Church <support@gcycattendance.online>"
 
 function redactEmail(email: string | null | undefined): string {
   if (!email) return '***'

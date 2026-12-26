@@ -178,6 +178,7 @@ Deno.serve(async (req) => {
 
     const sendResult = await sendMail({
       to: email,
+      fromName: 'Gracecity Youth Church',
       subject: 'Verify your email to activate your admin account',
       html: `<p>Hello ${esc(String(name || 'there').slice(0, 80))},</p>
 <p>Please confirm this email address to activate your church branch admin account. You will be able to sign in to your dashboard right after.</p>

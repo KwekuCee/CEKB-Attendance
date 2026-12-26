@@ -254,23 +254,38 @@ test('mNotify BMS registerMnotifySenderId detects already-approved Sender IDs an
   assert.equal(extractMnotifySenderStatus({ summary: { status: 'Inactive' } }), 'rejected');
 });
 
-test('Resend mailer supports RESEND_API_KEY, preserves RESEND_FROM_EMAIL display name, sanitizes headers, and checks health', async () => {
+test('Resend mailer uses church fromName over verified email address, defaults system alerts to Gracecity Youth Church, sanitizes headers, and checks health', async () => {
   const prevKey = process.env.RESEND_API_KEY;
   const prevFrom = process.env.RESEND_FROM_EMAIL;
   try {
     process.env.RESEND_API_KEY = 're_test_key_123';
-    process.env.RESEND_FROM_EMAIL = 'GCYC Portal <noreply@example.org>';
+    process.env.RESEND_FROM_EMAIL = 'Gracecity Youth Church <noreply@example.org>';
 
-    assert.equal(resolveResendFrom(), 'GCYC Portal <noreply@example.org>');
-    // Must preserve the user-configured display name instead of overwriting with fromName.
-    assert.equal(resolveResendFrom({ fromName: 'CEKB Attendance' }), 'GCYC Portal <noreply@example.org>');
+    assert.equal(resolveResendFrom(), 'Gracecity Youth Church <noreply@example.org>');
+    // Explicit church/system fromName overrides the display name while keeping the verified email address.
+    assert.equal(resolveResendFrom({ fromName: 'GCYC MAKARIOS' }), 'GCYC MAKARIOS <noreply@example.org>');
+    // Header-injection characters are stripped from display names.
+    assert.equal(
+      resolveResendFrom({ fromName: 'GCYC\r\n"Evil" <boss@evil.com>' }),
+      '"GCYC Evil boss@evil.com" <noreply@example.org>',
+    );
 
-    // When RESEND_FROM_EMAIL is a bare email address, optional fromName may format it.
+    // Special RFC 5322 characters like commas or parentheses are safely quoted.
+    assert.equal(
+      resolveResendFrom({ fromName: 'GCYC (Accra, West)' }),
+      '"GCYC (Accra, West)" <noreply@example.org>',
+    );
+
+    // Without RESEND_FROM_EMAIL, system default is Gracecity Youth Church.
+    delete process.env.RESEND_FROM_EMAIL;
+    assert.equal(resolveResendFrom(), 'Gracecity Youth Church <support@gcycattendance.online>');
+
+    // When RESEND_FROM_EMAIL is a bare email address, optional fromName formats it.
     process.env.RESEND_FROM_EMAIL = 'noreply@example.org';
     assert.equal(resolveResendFrom(), 'noreply@example.org');
-    assert.equal(resolveResendFrom({ fromName: 'GCYC Attendance' }), 'GCYC Attendance <noreply@example.org>');
+    assert.equal(resolveResendFrom({ fromName: 'GCYC MAKARIOS' }), 'GCYC MAKARIOS <noreply@example.org>');
 
-    process.env.RESEND_FROM_EMAIL = 'GCYC Portal <noreply@example.org>';
+    process.env.RESEND_FROM_EMAIL = 'Gracecity Youth Church <noreply@example.org>';
 
     let sentPayload: any = null;
     const mockFetch = (async (url: string | URL, init?: RequestInit) => {
@@ -284,6 +299,7 @@ test('Resend mailer supports RESEND_API_KEY, preserves RESEND_FROM_EMAIL display
     const mailRes = await sendResend(
       {
         to: 'pastor@example.org',
+        fromName: 'GCYC MAKARIOS',
         subject: 'Receipt\r\nBcc: attacker@evil.com',
         html: '<p>Paid</p>',
       },
@@ -292,7 +308,7 @@ test('Resend mailer supports RESEND_API_KEY, preserves RESEND_FROM_EMAIL display
     assert.equal(mailRes.ok, true);
     assert.equal(mailRes.via, 'resend');
     assert.equal(mailRes.id, 'email_abc');
-    assert.equal(sentPayload.from, 'GCYC Portal <noreply@example.org>');
+    assert.equal(sentPayload.from, 'GCYC MAKARIOS <noreply@example.org>');
     assert.equal(sentPayload.subject.includes('\r'), false);
     assert.equal(sentPayload.subject.includes('\n'), false);
 
@@ -302,10 +318,25 @@ test('Resend mailer supports RESEND_API_KEY, preserves RESEND_FROM_EMAIL display
 
     const verifySrc = fs.readFileSync(path.resolve('supabase/functions/verify-email/index.ts'), 'utf8');
     assert.equal(verifySrc.includes('lovable.app'), false, 'verify-email must not reference lovable.app');
-    assert.equal(verifySrc.includes("fromName: 'CEKB Group'"), false, 'verify-email must not override RESEND_FROM_EMAIL');
+    assert.match(verifySrc, /fromName:\s*'Gracecity Youth Church'/);
     assert.match(verifySrc, /replace\(\/\^http:\\\/\\\/\/i,\s*'https:\/\/'\)/);
     assert.match(verifySrc, /email_verified:\s*true/);
     assert.match(verifySrc, /https:\/\/www\.gcycattendance\.online/);
+
+    const attSrc = fs.readFileSync(path.resolve('supabase/functions/send-attendance-email/index.ts'), 'utf8');
+    assert.match(attSrc, /fromName:\s*String\(memberRow\.church_name/);
+
+    const qrSrc = fs.readFileSync(path.resolve('supabase/functions/send-qr-passes/index.ts'), 'utf8');
+    assert.match(qrSrc, /fromName:\s*String\(r\.church/);
+
+    const usherSrc = fs.readFileSync(path.resolve('supabase/functions/usher-welcome/index.ts'), 'utf8');
+    assert.match(usherSrc, /fromName:\s*String\(usher\.church_name/);
+
+    const paySrc = fs.readFileSync(path.resolve('supabase/functions/moolre-payments/index.ts'), 'utf8');
+    assert.match(paySrc, /fromName:\s*String\(tx\.church_name/);
+
+    const resetSrc = fs.readFileSync(path.resolve('supabase/functions/password-reset/index.ts'), 'utf8');
+    assert.match(resetSrc, /fromName:\s*'Gracecity Youth Church'/);
   } finally {
     if (prevKey === undefined) delete process.env.RESEND_API_KEY;
     else process.env.RESEND_API_KEY = prevKey;

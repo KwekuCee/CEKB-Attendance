@@ -152,9 +152,10 @@ async function markTransactionPaid(tx: any, externalRef: string, rawPayload: unk
   if (tx.payer_email) {
     sendMail({
       to: tx.payer_email,
-      subject: `Payment Receipt: CEKB Subscription for ${String(tx.church_name || '').replace(/[\r\n]/g, ' ')} (${tx.period})`,
+      fromName: String(tx.church_name || '').trim() || undefined,
+      subject: `Payment Receipt: Subscription for ${String(tx.church_name || '').replace(/[\r\n]/g, ' ')} (${tx.period})`,
       html: `<div style="font-family: sans-serif; max-width: 560px; margin: 0 auto; padding: 24px;">
-        <h2 style="color: #000f22;">Payment Receipt — CEKB Group</h2>
+        <h2 style="color: #000f22;">Payment Receipt — ${escHtml(tx.church_name || 'Gracecity Youth Church')}</h2>
         <p>Thank you. Your church subscription payment has been received and confirmed.</p>
         <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; margin: 16px 0;">
           <p style="margin: 4px 0;"><strong>Church:</strong> ${escHtml(tx.church_name)}</p>

@@ -647,7 +647,7 @@ async function handleLogin(body: any) {
         const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
         await admin.from('login_otps').delete().ilike('email', email);
         await admin.from('login_otps').insert({ email, code_hash: await sha256(code), expires_at: new Date(Date.now() + 10 * 60000).toISOString() });
-        const sent = await sendMail({ to: email, subject: 'Your CEKB sign-in code', html: `<h2 style="color:#1d4ed8;margin:0 0 8px">Your sign-in code</h2><p>Use this code to finish signing in to the group account:</p><p style="font-size:32px;font-weight:800;letter-spacing:8px;color:#1e3a8a;margin:16px 0">${code}</p><p>It expires in 10 minutes. If you did not try to sign in, change your password straight away.</p>` });
+        const sent = await sendMail({ to: email, fromName: 'Gracecity Youth Church', subject: 'Your sign-in code', html: `<h2 style="color:#1d4ed8;margin:0 0 8px">Your sign-in code</h2><p>Use this code to finish signing in to the group account:</p><p style="font-size:32px;font-weight:800;letter-spacing:8px;color:#1e3a8a;margin:16px 0">${code}</p><p>It expires in 10 minutes. If you did not try to sign in, change your password straight away.</p>` });
         if (!sent.ok) return json({ success: false, error: 'We could not send your sign-in code. Please try again.' });
         const masked = email.replace(/^(.{2}).*(@.*)$/, '$1***$2');
         return json({ success: false, error: 'otp_required', email: masked });
@@ -1170,7 +1170,7 @@ async function notifySenderOwner(sender: any, status: 'verified' | 'rejected', r
     : `<p>Hello ${name.replace(/[&<>"]/g, '')},</p><p>Your Sender ID <strong>${sender.sender_name}</strong> was not approved. ${String(reason || 'Please contact your administrator for details.').replace(/[&<>"]/g, '')}</p><p>You can submit a corrected request from SMS Settings.</p>`;
   let emailSent = false;
   if (email.includes('@')) {
-    const result = await sendMail({ to: email, subject, html: body });
+    const result = await sendMail({ to: email, fromName: String(sender.church_name || '').trim() || 'Gracecity Youth Church', subject, html: body });
     emailSent = result.ok;
     await admin.from('email_send_log').insert({
       template_name: 'mnotify_sender_id_status',
@@ -2723,9 +2723,9 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
       const { data: staff } = await admin.from('user_profiles').select('email').in('role', ['Superadmin', 'Church Pastor', 'Church Admin']);
       const to = Array.from(new Set((staff || []).map((r: any) => String(r.email || '').toLowerCase()).filter((e) => e.includes('@'))));
       const esc = (v: string) => v.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
-      const html = `<h2>${esc(title)}</h2>${esc(message).split('\n').map((l) => `<p>${l}</p>`).join('')}<p style="color:#5b6b80;font-size:13px">— GCYC Developer</p>`;
+      const html = `<h2>${esc(title)}</h2>${esc(message).split('\n').map((l) => `<p>${l}</p>`).join('')}<p style="color:#5b6b80;font-size:13px">— Gracecity Youth Church</p>`;
       for (let i = 0; i < to.length; i += 10) {
-        const res = await Promise.all(to.slice(i, i + 10).map((addr) => sendMail({ to: addr, subject: title, html, from: 'GCYC Developer <developer@gcycattendance.online>', replyTo: 'developer@gcycattendance.online' })));
+        const res = await Promise.all(to.slice(i, i + 10).map((addr) => sendMail({ to: addr, subject: title, html, from: 'Gracecity Youth Church <developer@gcycattendance.online>', replyTo: 'developer@gcycattendance.online' })));
         emailed += res.filter((r) => r.ok).length;
         await admin.from('email_send_log').insert(res.map((r) => ({ template_name: 'developer_broadcast', recipient_email: 'staff', status: r.ok ? 'sent' : 'failed', error_message: r.ok ? null : r.error?.slice(0, 500) })));
       }
@@ -2834,8 +2834,9 @@ async function handleDevAction(body: any, session: Session | null, req: Request)
       } else {
         const sent = await sendMail({
           to: testEmail,
-          subject: 'CEKB Resend Email Connection Verified',
-          html: `<p>Your Resend email integration is active and sending from the CEKB portal.</p><p>Sent at ${new Date().toUTCString()}.</p>`,
+          fromName: 'Gracecity Youth Church',
+          subject: 'Gracecity Youth Church Email Connection Verified',
+          html: `<p>Your Resend email integration is active and sending from Gracecity Youth Church.</p><p>Sent at ${new Date().toUTCString()}.</p>`,
         });
         testEmailResult = {
           ok: sent.ok,

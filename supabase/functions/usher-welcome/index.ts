@@ -54,7 +54,8 @@ Deno.serve(async (req) => {
 
   const result = await sendMail({
     to: usher.email,
-    subject: `You've been appointed as ${isAdmin ? 'a church administrator' : 'an usher'} at ${usher.church_name || 'CE Korle Bu'}`,
+    fromName: String(usher.church_name || '').trim() || undefined,
+    subject: `You've been appointed as ${isAdmin ? 'a church administrator' : 'an usher'} at ${usher.church_name || 'Gracecity Youth Church'}`,
     html: `<h2 style="font-size:22px">Welcome to the team, ${name}</h2>
 <p>You have been appointed as ${roleTitle} for <strong>${church}</strong>. Thank you for serving.</p>
 <p>Your account is ready. Sign in with this email address and the password that was set for you:</p>

@@ -12,7 +12,7 @@ export interface PlatformConfig {
 }
 
 export const PLATFORM_DEFAULTS: PlatformConfig = {
-  platformName: 'CEKB Group', tagline: 'Every presence counts.', supportEmail: 'support@gcycattendance.online', senderName: 'CE Korle Bu', primaryColor: '#000f22',
+  platformName: 'CEKB Group', tagline: 'Every presence counts.', supportEmail: 'support@gcycattendance.online', senderName: 'Gracecity Youth Church', primaryColor: '#000f22',
   maintenance: false, maintenanceMessage: 'We are making improvements. Please check back shortly.', announcementBanner: '',
   allowRegistrations: true, allowLeaderSignup: true, allowSelfRegistration: true, allowSelfCheckin: true,
   allowCellReports: true, allowUsherAccounts: true,

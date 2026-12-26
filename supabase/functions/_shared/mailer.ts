@@ -22,8 +22,10 @@ export interface SendMailResult {
   status?: number;
 }
 
-const DEFAULT_MAIL_FROM = 'CE Korle Bu <support@gcycattendance.online>';
-const DEFAULT_REPLY_TO = 'support@gcycattendance.online';
+export const SYSTEM_SENDER_NAME = 'Gracecity Youth Church';
+const DEFAULT_MAIL_ADDRESS = 'support@gcycattendance.online';
+const DEFAULT_MAIL_FROM = `${SYSTEM_SENDER_NAME} <${DEFAULT_MAIL_ADDRESS}>`;
+const DEFAULT_REPLY_TO = DEFAULT_MAIL_ADDRESS;
 export const MAIL_LOGO_URL = 'https://www.gcycattendance.online/icon-512.png';
 const FONT_HEAD = "'Sora','Segoe UI',Helvetica,Arial,sans-serif";
 const FONT_BODY = "'Manrope','Segoe UI',Helvetica,Arial,sans-serif";
@@ -50,6 +52,29 @@ function readEnv(name: string): string {
   return '';
 }
 
+function sanitizeDisplayName(value: string): string {
+  return String(value || '')
+    .replace(/[\r\n"\\<>]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+}
+
+function extractEmailAddress(fromHeader: string): string {
+  const clean = sanitizeHeaderValue(fromHeader);
+  const match = clean.match(/<([^>]+)>/);
+  const candidate = (match ? match[1] : clean).trim();
+  return candidate.includes('@') ? candidate : '';
+}
+
+function formatFromAddress(displayName: string, email: string): string {
+  const safeName = sanitizeDisplayName(displayName);
+  const safeEmail = sanitizeHeaderValue(email);
+  if (!safeName) return safeEmail;
+  const needsQuotes = /[^A-Za-z0-9 _.'-]/.test(safeName);
+  return `${needsQuotes ? `"${safeName}"` : safeName} <${safeEmail}>`;
+}
+
 function extractDisplayName(fromHeader: string): string {
   const match = sanitizeHeaderValue(fromHeader).match(/^([^<>]+)<[^>]+>$/);
   return match ? match[1].replace(/^["']|["']$/g, '').trim() : '';
@@ -60,27 +85,15 @@ export function resolveResendFrom(opts: Pick<SendMailOptions, 'from' | 'fromName
     return sanitizeHeaderValue(opts.from);
   }
   const envFrom = sanitizeHeaderValue(readEnv('RESEND_FROM_EMAIL'));
+  const addr = extractEmailAddress(envFrom) || DEFAULT_MAIL_ADDRESS;
+  const requestedName = sanitizeDisplayName(opts.fromName || '');
+  if (requestedName) {
+    return formatFromAddress(requestedName, addr);
+  }
   if (envFrom) {
-    // Preserve any display name explicitly configured in RESEND_FROM_EMAIL (e.g. "My Sender <mail@domain>").
-    if (extractDisplayName(envFrom) || !opts.fromName) {
-      return envFrom;
-    }
-    const emailMatch = envFrom.match(/<([^>]+)>/);
-    const addr = (emailMatch ? emailMatch[1] : envFrom).trim();
-    if (addr.includes('@')) {
-      return `${sanitizeHeaderValue(opts.fromName)} <${addr}>`;
-    }
     return envFrom;
   }
-  const baseFrom = sanitizeHeaderValue(DEFAULT_MAIL_FROM);
-  if (opts.fromName) {
-    const emailMatch = baseFrom.match(/<([^>]+)>/);
-    const addr = emailMatch ? emailMatch[1] : baseFrom;
-    if (addr.includes('@')) {
-      return `${sanitizeHeaderValue(opts.fromName)} <${addr}>`;
-    }
-  }
-  return baseFrom;
+  return DEFAULT_MAIL_FROM;
 }
 
 /** Plain-text twin of the HTML; mail providers trust messages that include one. */
@@ -95,7 +108,7 @@ export function htmlToText(html: string) {
 }
 
 /** Shared branded layout matching the app: black-to-navy header, white card, Sora headings, Manrope text, black buttons. */
-function withLogo(html: string, subject = 'CE Korle Bu', fromHeader = '') {
+function withLogo(html: string, subject = SYSTEM_SENDER_NAME, fromHeader = '') {
   if (html.includes('data-cekb-layout')) return html;
   const body = html
     .replace(/<div style="text-align:center;padding:16px 0"><img src="[^"]*icon-512\.png"[^>]*><\/div>/g, '')
@@ -105,7 +118,7 @@ function withLogo(html: string, subject = 'CE Korle Bu', fromHeader = '') {
     .replace(/<h([1-3])([^>]*)style="/gi, `<h$1$2style="font-family:${FONT_HEAD};font-weight:800;color:#000f22;`)
     .replace(/<h([1-3])(?![^>]*style=)([^>]*)>/gi, `<h$1$2 style="font-family:${FONT_HEAD};font-weight:800;color:#000f22;margin:0 0 12px">`);
   const safeTitle = subject.replace(/[<>&"]/g, '');
-  const brandName = (extractDisplayName(fromHeader) || extractDisplayName(readEnv('RESEND_FROM_EMAIL')) || 'CEKB Group').replace(/[<>&"]/g, '');
+  const brandName = (extractDisplayName(fromHeader) || extractDisplayName(readEnv('RESEND_FROM_EMAIL')) || SYSTEM_SENDER_NAME).replace(/[<>&"]/g, '');
   const replyEmail = sanitizeHeaderValue(readEnv('RESEND_REPLY_TO') || DEFAULT_REPLY_TO);
   return `<!DOCTYPE html>
 <html lang="en" dir="ltr"><head>
