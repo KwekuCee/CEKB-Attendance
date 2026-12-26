@@ -213,18 +213,14 @@ export default function App() {
     async function loadSupabaseData() {
       setIsLoading(true);
       try {
-        // Purge legacy cache keys from localStorage
+        // Ensure no legacy local database caches exist in browser storage
         try {
-          const rawSession = localStorage.getItem('gcyc_auth_session') || '';
-          const rawDb = localStorage.getItem('cekb_local_portal_db_v1') || '';
-          const rawCh = localStorage.getItem('cekbu_churches') || '';
-          if (rawSession.toLowerCase().includes('calabar') || rawDb.toLowerCase().includes('calabar') || rawCh.toLowerCase().includes('calabar')) {
-            localStorage.removeItem('gcyc_auth_session');
-            localStorage.removeItem('gcyc_portal_token');
-            localStorage.removeItem('cekb_local_portal_db_v1');
-          }
+          localStorage.removeItem('cekb_local_portal_db_v1');
           localStorage.removeItem('cekbu_churches');
           localStorage.removeItem('cekbu_church_admins');
+          localStorage.removeItem('cekbu_global_services');
+          localStorage.removeItem('cekb_evangelism_records_v1');
+          localStorage.removeItem('cekb_portal_live_synced_v7');
         } catch (e) { }
 
         const [
@@ -247,14 +243,12 @@ export default function App() {
             : Promise.resolve(null)
         ]);
 
-        if (dbMembers && dbMembers.length > 0) setMembers(dbMembers);
-        if (dbLeaders && dbLeaders.length > 0) setLeaders(dbLeaders);
-        if (dbAttendance) setAttendanceRecords(dbAttendance);
-        if (dbChurches && dbChurches.length > 0) {
-          setChurches(dbChurches);
-        }
-        if (dbChurchAdmins) setChurchAdmins(dbChurchAdmins);
-        if (dbAuditLogs) setAuditLogs(dbAuditLogs);
+        setMembers(dbMembers ?? []);
+        setLeaders(dbLeaders ?? []);
+        setAttendanceRecords(dbAttendance ?? []);
+        setChurches(dbChurches ?? []);
+        setChurchAdmins(dbChurchAdmins ?? []);
+        setAuditLogs(dbAuditLogs ?? []);
         if (dbSuperadminProfile) {
           setUser(prev => {
             if (prev.role !== 'Superadmin') return prev;

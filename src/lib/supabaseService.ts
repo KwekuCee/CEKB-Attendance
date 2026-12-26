@@ -574,16 +574,8 @@ export async function deleteChurchAdminFromSupabase(adminEmail: string): Promise
   const email = (adminEmail || '').trim().toLowerCase();
   if (!email) return false;
 
-  try {
-    const stored: any[] = JSON.parse(localStorage.getItem('cekbu_church_admins') || '[]');
-    localStorage.setItem(
-      'cekbu_church_admins',
-      JSON.stringify(stored.filter(a => a && (a.adminEmail || '').toLowerCase().trim() !== email))
-    );
-  } catch (e) { }
-
   const client = getSupabase();
-  if (!client) return true;
+  if (!client) return false;
 
   try {
     const { error: adminErr } = await client.from('church_admin_accounts').delete().ilike('admin_email', email);
@@ -634,11 +626,6 @@ export async function clearTodayAttendanceFromSupabase(todayDate: string): Promi
 // ============================================================================
 
 export async function fetchChurchesFromSupabase(): Promise<ChurchBranch[] | null> {
-  // Purge legacy cache keys from localStorage
-  try {
-    localStorage.removeItem('cekbu_churches');
-  } catch (e) { }
-
   const client = getSupabase();
   if (!client) return [];
 
@@ -668,16 +655,8 @@ export async function fetchChurchesFromSupabase(): Promise<ChurchBranch[] | null
 }
 
 export async function saveChurchToSupabase(church: ChurchBranch): Promise<boolean> {
-  // 1. Immediately cache in localStorage
-  try {
-    const stored: ChurchBranch[] = JSON.parse(localStorage.getItem('cekbu_churches') || '[]');
-    const churchNameLower = (church.name || '').toLowerCase();
-    const filtered = stored.filter(c => c && (c.name || '').toLowerCase() !== churchNameLower);
-    localStorage.setItem('cekbu_churches', JSON.stringify([...filtered, church]));
-  } catch (e) { }
-
   const client = getSupabase();
-  if (!client) return true;
+  if (!client) return false;
 
   try {
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(church.id);
@@ -779,16 +758,6 @@ export async function deleteChurchFromSupabase(
       return { success: false, error: message };
     }
 
-    try {
-      const stored: ChurchBranch[] = JSON.parse(localStorage.getItem('cekbu_churches') || '[]');
-      const cacheName = String(response.deletedChurch || deletedName || target).toLowerCase();
-      localStorage.setItem(
-        'cekbu_churches',
-        JSON.stringify(stored.filter(c => c && c.id !== target && (c.name || '').toLowerCase() !== cacheName)),
-      );
-    } catch (cacheError) {
-      console.warn('Could not clear the local church cache after deletion:', cacheError);
-    }
     return { success: true };
   } catch (err) {
     console.error('Error in deleteChurchFromSupabase:', err);
@@ -804,11 +773,6 @@ export async function deleteChurchFromSupabase(
 // ============================================================================
 
 export async function fetchChurchAdminsFromSupabase(): Promise<ChurchAdminAccount[] | null> {
-  // Purge legacy cache keys from localStorage
-  try {
-    localStorage.removeItem('cekbu_church_admins');
-  } catch (e) { }
-
   const client = getSupabase();
   if (!client) return [];
 
@@ -878,22 +842,8 @@ export async function saveChurchAdminToSupabase(admin: ChurchAdminAccount): Prom
   const passwordToStore = admin.password?.trim() || '';
   // Passwords are never cached on the device; the server scrambles them on save.
 
-  // 1. Immediately cache in localStorage for instant persistence
-  try {
-    const stored: ChurchAdminAccount[] = JSON.parse(localStorage.getItem('cekbu_church_admins') || '[]');
-    const filtered = stored.filter(a => a && (a.adminEmail || '').toLowerCase().trim() !== email);
-    const enrichedAdmin: ChurchAdminAccount = {
-      ...admin,
-      adminEmail: email,
-      password: undefined
-    };
-    localStorage.setItem('cekbu_church_admins', JSON.stringify([enrichedAdmin, ...filtered]));
-  } catch (e) {
-    console.warn('localStorage save admin error:', e);
-  }
-
   const client = getSupabase();
-  if (!client) return true;
+  if (!client) return false;
 
   try {
     const rawUsername = email.split('@')[0] || `admin_${Date.now().toString().slice(-4)}`;
@@ -1266,17 +1216,6 @@ export async function fetchAuditLogsFromSupabase(limit = 10): Promise<AuditLogIt
 
 export async function fetchServiceTypesFromSupabase(): Promise<string[]> {
   const defaultServices = ['Sunday Service', 'Midweek Service', 'Special Service'];
-  
-  try {
-    const cached = localStorage.getItem('cekbu_global_services');
-    if (cached) {
-      const parsed = JSON.parse(cached);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
-      }
-    }
-  } catch (e) {}
-
   const client = getSupabase();
   if (!client) return defaultServices;
 
@@ -1288,15 +1227,10 @@ export async function fetchServiceTypesFromSupabase(): Promise<string[]> {
       .order('created_at', { ascending: true });
 
     if (error || !data || data.length === 0) {
-      localStorage.setItem('cekbu_global_services', JSON.stringify(defaultServices));
       return defaultServices;
     }
 
-    const serviceNames = data.map((r: any) => r.name);
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem('cekbu_global_services', JSON.stringify(serviceNames));
-    }
-    return serviceNames;
+    return data.map((r: any) => r.name);
   } catch (err) {
     console.warn('Error in fetchServiceTypesFromSupabase:', err);
     return defaultServices;
@@ -1334,15 +1268,8 @@ export async function saveServiceTypeToSupabase(name: string, description?: stri
   const trimmed = name.trim();
   if (!trimmed) return false;
 
-  try {
-    const cached: string[] = JSON.parse(localStorage.getItem('cekbu_global_services') || '["Sunday Service", "Midweek Service", "Special Service"]');
-    if (!cached.includes(trimmed)) {
-      localStorage.setItem('cekbu_global_services', JSON.stringify([...cached, trimmed]));
-    }
-  } catch (e) {}
-
   const client = getSupabase();
-  if (!client) return true;
+  if (!client) return false;
 
   try {
     const { error } = await client.from('service_types').upsert({
@@ -1353,6 +1280,7 @@ export async function saveServiceTypeToSupabase(name: string, description?: stri
 
     if (error) {
       console.warn('Supabase saveServiceType error:', error.message);
+      return false;
     }
 
     await saveAuditLogToSupabase({
@@ -1373,16 +1301,15 @@ export async function deleteServiceTypeFromSupabase(name: string): Promise<boole
   const trimmed = name.trim();
   if (!trimmed) return false;
 
-  try {
-    const cached: string[] = JSON.parse(localStorage.getItem('cekbu_global_services') || '[]');
-    localStorage.setItem('cekbu_global_services', JSON.stringify(cached.filter(s => s !== trimmed)));
-  } catch (e) {}
-
   const client = getSupabase();
-  if (!client) return true;
+  if (!client) return false;
 
   try {
-    await client.from('service_types').update({ is_active: false }).eq('name', trimmed);
+    const { error } = await client.from('service_types').update({ is_active: false }).eq('name', trimmed);
+    if (error) {
+      console.warn('Supabase deleteServiceType error:', error.message);
+      return false;
+    }
     
     await saveAuditLogToSupabase({
       action: `Archived global service program: "${trimmed}"`,
@@ -1502,7 +1429,7 @@ export async function saveAllAdminSettingsToSupabase(settings: {
   autoBackupEnabled?: boolean;
 }): Promise<boolean> {
   const client = getSupabase();
-  if (!client) return true;
+  if (!client) return false;
 
   try {
     const servicesToSave = settings.serviceTypes || settings.globalServices || [];

@@ -1,5 +1,6 @@
 // Calls portal-db actions that return their own top-level shape (login-like actions).
-import { getPortalToken, runLocalPortal } from './portalDb';
+// Strictly communicates with the configured live Supabase database — never uses local fallback data.
+import { getPortalToken } from './portalDb';
 import { isAccessDenied } from './billingAccess';
 
 import {
@@ -10,21 +11,6 @@ import {
 
 const URL = getSupabaseFunctionUrl('portal-db');
 const KEY = SUPABASE_DEFAULT_ANON_KEY;
-function isLocalPortalFallbackEnabled(): boolean {
-  const viteFlag =
-    typeof import.meta !== 'undefined' && (import.meta as any).env
-      ? (import.meta as any).env.VITE_ENABLE_LOCAL_PORTAL
-      : undefined;
-  if (viteFlag === 'false') return false;
-  const nodeFlag =
-    typeof process !== 'undefined' && process.env
-      ? process.env.VITE_ENABLE_LOCAL_PORTAL
-      : undefined;
-  if (nodeFlag === 'false') return false;
-  return true;
-}
-
-const ALLOW_LOCAL_FALLBACK = isLocalPortalFallbackEnabled();
 
 function withActionablePortalError(data: any, action: unknown) {
   if (action === 'mnotifyUser' && data?.error?.message === 'Unknown request.') {
@@ -76,8 +62,7 @@ function isMaintenanceResponse(data: any) {
 
 export async function rawPortal(payload: Record<string, unknown>, token?: string | null): Promise<any> {
   if (!URL) {
-    if (ALLOW_LOCAL_FALLBACK) return runLocalPortal(payload, token);
-    return { success: false, error: { message: 'The server service is not configured.' } };
+    return { success: false, error: { message: 'The Supabase server is not configured.' } };
   }
   try {
     const t = token ?? getPortalToken();
@@ -107,22 +92,30 @@ export async function rawPortal(payload: Record<string, unknown>, token?: string
           payload.action,
         );
       }
-      if (ALLOW_LOCAL_FALLBACK) return runLocalPortal(payload, token);
+      if (res.status === 404) {
+        return {
+          success: false,
+          error: {
+            message: 'The portal-db Edge Function is not deployed on your Supabase project yet. Deploy portal-db to connect to your database.',
+            code: 'FUNCTION_NOT_FOUND',
+          },
+        };
+      }
       return withActionablePortalError(
         response || { success: false, error: { message: `The server rejected the request (${res.status}).` } },
         payload.action,
       );
     }
     const data = await readPortalResponse(res);
-    if (!data && ALLOW_LOCAL_FALLBACK) return runLocalPortal(payload, token);
     if (!data) return { success: false, error: { message: 'The server returned an invalid response.' } };
     return withActionablePortalError(data, payload.action);
   } catch (err: any) {
-    if (ALLOW_LOCAL_FALLBACK) {
-      console.warn('portal-db request failed, using local portal fallback:', err?.message || err);
-      return runLocalPortal(payload, token);
-    }
     console.warn('portal-db request failed:', err?.message || err);
-    return { success: false, error: { message: 'Could not reach the server. Please try again.' } };
+    return {
+      success: false,
+      error: {
+        message: 'Could not reach the Supabase server. Make sure the portal-db Edge Function is deployed on your Supabase project.',
+      },
+    };
   }
 }

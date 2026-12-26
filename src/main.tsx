@@ -5,9 +5,66 @@ import { ToastProvider } from './context/ToastContext';
 import { MobileOpeningScreen } from './components/MobileOpeningScreen';
 import { MaintenanceGate } from './components/MaintenanceGate';
 import { PWAInstallPrompt } from './components/PWAInstallPrompt';
+import { SUPABASE_DEFAULT_URL } from './lib/supabaseConfig';
 import './index.css';
 
 const DeveloperPortal = lazy(() => import('./components/DeveloperPortal'));
+
+/**
+ * Purges all legacy local-database caches from browser storage and resets
+ * stale sessions whenever the connected Supabase project changes so the UI
+ * displays exclusively data from the active Supabase database.
+ */
+function purgeLegacyLocalDatabaseCaches() {
+  try {
+    const LEGACY_KEYS = [
+      'cekb_local_portal_db_v1',
+      'cekbu_churches',
+      'cekbu_church_admins',
+      'cekbu_global_services',
+      'cekb_evangelism_records_v1',
+      'cekb_portal_live_synced_v7',
+    ];
+    for (const key of LEGACY_KEYS) {
+      localStorage.removeItem(key);
+    }
+
+    const activeProjectRef = (() => {
+      try {
+        return new URL(SUPABASE_DEFAULT_URL).hostname.split('.')[0] || '';
+      } catch {
+        return '';
+      }
+    })();
+
+    const SYNC_MARKER_KEY = 'cekb_active_supabase_url';
+    const previousUrl = localStorage.getItem(SYNC_MARKER_KEY);
+    if (previousUrl !== SUPABASE_DEFAULT_URL) {
+      localStorage.removeItem('gcyc_auth_session');
+      localStorage.removeItem('gcyc_portal_token');
+      localStorage.removeItem('cekb_offline_attendance');
+      sessionStorage.removeItem('cekb_dev_token');
+
+      // Remove Supabase Auth tokens belonging to any older Supabase project
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('sb-') && (!activeProjectRef || !k.startsWith(`sb-${activeProjectRef}-`))) {
+          keysToRemove.push(k);
+        }
+      }
+      for (const k of keysToRemove) {
+        localStorage.removeItem(k);
+      }
+
+      localStorage.setItem(SYNC_MARKER_KEY, SUPABASE_DEFAULT_URL);
+    }
+  } catch {
+    /* ignore storage errors in restricted browsing modes */
+  }
+}
+
+purgeLegacyLocalDatabaseCaches();
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Application root is missing');

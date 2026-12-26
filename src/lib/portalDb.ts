@@ -31,7 +31,6 @@ import {
 } from '../../supabase/functions/_shared/billing';
 
 const TOKEN_KEY = 'gcyc_portal_token';
-const LOCAL_DB_KEY = 'cekb_local_portal_db_v1';
 
 interface LocalDbStore {
   tables: Record<string, any[]>;
@@ -39,137 +38,12 @@ interface LocalDbStore {
 }
 
 function getDefaultLocalStore(): LocalDbStore {
-  const now = new Date().toISOString();
   return {
     tables: {
-      churches: [
-        {
-          id: 'ac36a93a-3f0d-4609-a023-2a4226cc6e40',
-          name: 'MAKARIOS CHURCH',
-          pastor_name: 'Pastor Michael Essilfie',
-          members_count: 52,
-          status: 'Growing',
-          zone: 'Zone 1 (Korle Bu)',
-          pcf_count: 0,
-          cell_count: 0,
-          bsct_count: 0,
-          created_at: '2026-09-20T10:26:09.770826+00:00',
-          updated_at: now,
-        },
-        {
-          id: '73f1bcb6-f57c-4116-bb0b-71fb7540cb1a',
-          name: 'CEKBU 2',
-          pastor_name: 'Pst. Daasebre Ahensan',
-          members_count: 2,
-          status: 'Growing',
-          zone: 'Zone 1 (Korle Bu)',
-          pcf_count: 0,
-          cell_count: 0,
-          bsct_count: 0,
-          created_at: '2026-09-26T14:44:20.495494+00:00',
-          updated_at: now,
-        },
-        {
-          id: 'd10c33c8-0c4a-4935-b0be-b7efb5655101',
-          name: 'PEPPMAK',
-          pastor_name: 'Pepp Makr',
-          members_count: 0,
-          status: 'Growing',
-          zone: 'Zone 1 (Korle Bu)',
-          pcf_count: 0,
-          cell_count: 0,
-          bsct_count: 0,
-          created_at: '2026-10-09T14:08:20.204145+00:00',
-          updated_at: now,
-        },
-        {
-          id: 'c281b845-d7d5-434a-a07b-140c3a1625e0',
-          name: 'PLASTICS',
-          pastor_name: 'James Mckeown',
-          members_count: 0,
-          status: 'Growing',
-          zone: 'Zone 1 (Korle Bu)',
-          pcf_count: 0,
-          cell_count: 0,
-          bsct_count: 0,
-          created_at: '2026-10-09T16:30:20.829032+00:00',
-          updated_at: now,
-        },
-        {
-          id: 'e66409b8-1027-4bb8-b318-a7f0d32b5510',
-          name: 'CE KORLE BU 5',
-          pastor_name: 'DAASEBRE AHENSAN',
-          members_count: 0,
-          status: 'Growing',
-          zone: 'Zone 1 (Korle Bu)',
-          pcf_count: 0,
-          cell_count: 0,
-          bsct_count: 0,
-          created_at: '2026-10-09T22:41:16.658524+00:00',
-          updated_at: now,
-        },
-        {
-          id: 'e967da47-1e5a-4fa5-a2c3-7a8afa7555fc',
-          name: 'CE Coleiro Central',
-          pastor_name: 'Pastor in Charge',
-          members_count: 0,
-          status: 'Healthy',
-          zone: 'Zone 1 (Korle Bu)',
-          pcf_count: 0,
-          cell_count: 0,
-          bsct_count: 0,
-          created_at: '2026-10-10T14:15:52.483033+00:00',
-          updated_at: now,
-        },
-      ],
-      user_profiles: [
-        {
-          id: 'usr-makarios-1',
-          username: 'pastor.michael@makarios.org',
-          email: 'pastor.michael@makarios.org',
-          full_name: 'Pastor Michael Essilfie',
-          role: 'Church Pastor',
-          church_name: 'MAKARIOS CHURCH',
-          zone: 'Zone 1 (Korle Bu)',
-          phone: '+233 24 555 1234',
-          password_hash: 'admin123',
-          admin_verified: true,
-          created_at: now,
-          updated_at: now,
-        },
-        {
-          id: 'usr-pastor-1',
-          username: 'admin@cekorlebu.org',
-          email: 'admin@cekorlebu.org',
-          full_name: 'Pastor Emmanuel',
-          role: 'Church Pastor',
-          church_name: 'MAKARIOS CHURCH',
-          zone: 'Zone 1 (Korle Bu)',
-          phone: '+233 24 555 0000',
-          password_hash: 'admin123',
-          admin_verified: true,
-          created_at: now,
-          updated_at: now,
-        },
-      ],
-      church_admin_accounts: [
-        {
-          id: 'ADM-101',
-          church_name: 'MAKARIOS CHURCH',
-          admin_name: 'Pastor Michael Essilfie',
-          admin_email: 'pastor.michael@makarios.org',
-          admin_phone: '+233 24 555 1234',
-          zone: 'Zone 1 (Korle Bu)',
-          role: 'Church Pastor',
-          admin_verified: true,
-          created_at: now,
-        },
-      ],
-      service_types: [
-        { id: 'srv-1', name: 'Sunday Service', description: 'Global Church Service Program', is_global: true, is_active: true, start_time: '08:00', late_after_minutes: 15, created_at: now },
-        { id: 'srv-2', name: 'Midweek Service', description: 'Global Church Service Program', is_global: true, is_active: true, start_time: '18:00', late_after_minutes: 15, created_at: now },
-        { id: 'srv-3', name: 'Special Service', description: 'Global Church Service Program', is_global: true, is_active: true, start_time: null, late_after_minutes: 15, created_at: now },
-      ],
+      churches: [],
+      user_profiles: [],
+      church_admin_accounts: [],
+      service_types: [],
       members: [],
       leaders: [],
       attendance_records: [],
@@ -199,72 +73,20 @@ function getDefaultLocalStore(): LocalDbStore {
 }
 
 let memoryStore: LocalDbStore | null = null;
-const CACHE_SYNC_KEY = 'cekb_portal_live_synced_v7';
 
+/**
+ * Purely in-memory store used only by automated unit tests.
+ * Never reads or writes browser localStorage and never seeds mock churches or accounts.
+ */
 export function loadLocalStore(): LocalDbStore {
-  if (memoryStore) return memoryStore;
-  try {
-    if (typeof window !== 'undefined') {
-      const isSynced = localStorage.getItem(CACHE_SYNC_KEY) === 'true';
-      const rawStoredDb = localStorage.getItem(LOCAL_DB_KEY) || '';
-      const rawStoredChurches = localStorage.getItem('cekbu_churches') || '';
-      const rawSession = localStorage.getItem('gcyc_auth_session') || '';
-
-      // If legacy sync key or any trace of 'calabar' in storage, purge completely
-      if (!isSynced || rawStoredDb.toLowerCase().includes('calabar') || rawStoredChurches.toLowerCase().includes('calabar') || rawSession.toLowerCase().includes('calabar')) {
-        localStorage.removeItem(LOCAL_DB_KEY);
-        localStorage.removeItem('cekbu_churches');
-        localStorage.removeItem('cekbu_church_admins');
-        if (rawSession.toLowerCase().includes('calabar')) {
-          localStorage.removeItem('gcyc_auth_session');
-          localStorage.removeItem('gcyc_portal_token');
-        }
-        localStorage.setItem(CACHE_SYNC_KEY, 'true');
-      }
-    }
-    const raw = localStorage.getItem(LOCAL_DB_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && parsed.tables) {
-        const def = getDefaultLocalStore();
-        // Merge churches: start with all official live churches, then append any user-added ones
-        const churchMap = new Map<string, any>();
-        for (const c of def.tables.churches || []) {
-          churchMap.set((c.name || '').toLowerCase(), c);
-        }
-        for (const c of parsed.tables.churches || []) {
-          if (c && c.name && !c.name.toLowerCase().includes('calabar')) {
-            const key = c.name.toLowerCase();
-            if (!churchMap.has(key)) {
-              churchMap.set(key, c);
-            }
-          }
-        }
-        memoryStore = {
-          tables: {
-            ...def.tables,
-            ...parsed.tables,
-            churches: Array.from(churchMap.values()),
-          },
-          photos: parsed.photos || {},
-        };
-        return memoryStore;
-      }
-    }
-  } catch {
-    /* ignore */
+  if (!memoryStore) {
+    memoryStore = getDefaultLocalStore();
   }
-  memoryStore = getDefaultLocalStore();
   return memoryStore;
 }
 
 export function saveLocalStore(store: LocalDbStore): void {
   memoryStore = store;
-  try {
-    localStorage.setItem(LOCAL_DB_KEY, JSON.stringify(store));
-  } catch {
-    /* ignore */
-  }
 }
 
 function getLocalSession(store: LocalDbStore, token?: string | null) {
@@ -1459,15 +1281,6 @@ export async function runLocalPortal(payload: Record<string, any>, explicitToken
         });
       }
 
-      // Purge local caches
-      try {
-        const storedCh = JSON.parse(localStorage.getItem('cekbu_churches') || '[]');
-        localStorage.setItem(
-          'cekbu_churches',
-          JSON.stringify(storedCh.filter((c: any) => c && c.id !== targetId && String(c.name || '').toLowerCase() !== targetName.toLowerCase()))
-        );
-      } catch {}
-
       saveLocalStore(store);
       return { success: true, deletedChurch: targetName };
     }
@@ -2171,7 +1984,7 @@ export interface PortalResponse<T = any> {
 
 export async function callPortal<T = any>(payload: Record<string, unknown>): Promise<PortalResponse<T>> {
   if (!FUNCTIONS_BASE) {
-    return runLocalPortal(payload);
+    return { data: null, error: { message: 'Supabase database endpoint is not configured.' } };
   }
   try {
     const token = getPortalToken();
@@ -2195,19 +2008,35 @@ export async function callPortal<T = any>(payload: Record<string, unknown>): Pro
       if (body?.maintenance || body?.error?.maintenance || body?.error?.message?.toLowerCase?.().includes('maintenance')) {
         return { data: null, error: typeof body?.error === 'string' ? { message: body.error } : (body?.error || { message: 'The system is under maintenance.' }) };
       }
-      console.warn('portal-db remote returned non-ok status, falling back to local portal:', res.status);
-      return runLocalPortal(payload);
+      if (res.status === 404) {
+        return {
+          data: null,
+          error: {
+            message: 'The portal-db Edge Function is not deployed on your Supabase project yet. Deploy portal-db to connect to your database.',
+            code: 'FUNCTION_NOT_FOUND',
+          },
+        };
+      }
+      const errMessage = typeof body?.error === 'string'
+        ? body.error
+        : body?.error?.message || body?.message || `The database server rejected the request (${res.status}).`;
+      return { data: null, error: { message: errMessage } };
     }
     const body = await res.json().catch(() => null);
-    if (!body) return runLocalPortal(payload);
+    if (!body) {
+      return { data: null, error: { message: 'The database server returned an invalid response.' } };
+    }
     if (body.error) {
       console.warn('portal-db returned error:', body.error);
       return { data: null, error: typeof body.error === 'string' ? { message: body.error } : body.error };
     }
     return { data: (body.data ?? null) as T, error: null };
   } catch (err: any) {
-    console.warn('portal-db fetch failed, falling back to local portal:', err?.message);
-    return runLocalPortal(payload);
+    console.warn('portal-db fetch failed:', err?.message);
+    return {
+      data: null,
+      error: { message: 'Could not reach the Supabase database server. Make sure the portal-db Edge Function is deployed.' },
+    };
   }
 }
 
@@ -2336,19 +2165,14 @@ export const portalDb = {
   async rpc(fn: string, params: Record<string, unknown>) {
     if (fn === 'verify_user_login') {
       if (!FUNCTIONS_BASE) {
-        const res = await runLocalPortal({
-          action: 'login',
-          identifier: params.p_identifier,
-          password: params.p_password,
-          role: params.p_role,
-          otp: params.p_otp,
-        });
-        if (res?.success && res.token) setPortalToken(res.token);
-        return { data: { success: !!res?.success, user: res?.user, error: res?.error, email: res?.email }, error: null };
+        return {
+          data: { success: false, error: 'Supabase database endpoint is not configured.' },
+          error: { message: 'Supabase database endpoint is not configured.' },
+        };
       }
       const headers = buildSupabaseFunctionHeaders({}, ANON_KEY);
       try {
-        const res = await fetch(FUNCTIONS_BASE, {
+        const response = await fetch(FUNCTIONS_BASE, {
           method: 'POST',
           headers,
           body: JSON.stringify({
@@ -2358,33 +2182,20 @@ export const portalDb = {
             role: params.p_role,
             otp: params.p_otp,
           }),
-        })
-          .then((r) => r.json())
-          .catch(() => null);
+        });
+        const res = await response.json().catch(() => null);
 
         if (!res) {
-          const localRes = await runLocalPortal({
-            action: 'login',
-            identifier: params.p_identifier,
-            password: params.p_password,
-            role: params.p_role,
-            otp: params.p_otp,
-          });
-          if (localRes?.success && localRes.token) setPortalToken(localRes.token);
-          return { data: { success: !!localRes?.success, user: localRes?.user, error: localRes?.error, email: localRes?.email }, error: null };
+          const msg = response.status === 404
+            ? 'The portal-db Edge Function is not deployed on your Supabase project yet.'
+            : 'The database server returned an invalid response.';
+          return { data: { success: false, error: msg }, error: { message: msg } };
         }
         if (res.success && res.token) setPortalToken(res.token);
         return { data: { success: !!res.success, user: res.user, error: res.error, email: res.email }, error: null };
       } catch {
-        const localRes = await runLocalPortal({
-          action: 'login',
-          identifier: params.p_identifier,
-          password: params.p_password,
-          role: params.p_role,
-          otp: params.p_otp,
-        });
-        if (localRes?.success && localRes.token) setPortalToken(localRes.token);
-        return { data: { success: !!localRes?.success, user: localRes?.user, error: localRes?.error, email: localRes?.email }, error: null };
+        const msg = 'Could not reach the Supabase database server. Make sure the portal-db Edge Function is deployed.';
+        return { data: { success: false, error: msg }, error: { message: msg } };
       }
     }
     return { data: null, error: { message: 'Not available from the browser.' } };

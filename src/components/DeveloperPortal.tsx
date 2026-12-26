@@ -965,19 +965,6 @@ function Churches({ a, act, token, load, setNotice, billingConfig, setBillingCon
                     { op: 'setChurchStatus', id: c.id, name: c.name, status: newStatus },
                     `${c.name} status updated to ${newStatus}`,
                   );
-                  try {
-                    const stored = JSON.parse(localStorage.getItem('cekbu_churches') || '[]');
-                    localStorage.setItem(
-                      'cekbu_churches',
-                      JSON.stringify(
-                        stored.map((item: any) =>
-                          item.id === c.id || (item.name && item.name.toLowerCase() === c.name.toLowerCase())
-                            ? { ...item, status: newStatus }
-                            : item
-                        )
-                      )
-                    );
-                  } catch {}
                 }}
               >
                 {['Active', 'Inactive', 'Suspended'].map((s) => (

@@ -1,86 +1,49 @@
 import * as XLSX from 'xlsx';
 import type { EvangelismRecord, Member } from '../types';
 import { getSupabase } from './supabase';
-import { loadLocalStore, saveLocalStore } from './portalDb';
 import { rawPortal } from './rawPortal';
 import { normalizeGhanaPhone } from './cellReports';
 import { csvQ, neutralizeCell } from '../utils/csvSafe';
 import { generateMemberId } from '../utils/idUtils';
 
-const EVANGELISM_STORAGE_KEY = 'cekb_evangelism_records_v1';
-
-export function getLocalEvangelismRecords(): EvangelismRecord[] {
-  try {
-    const store = loadLocalStore();
-    if (Array.isArray(store.tables.evangelism_records) && store.tables.evangelism_records.length > 0) {
-      return store.tables.evangelism_records as EvangelismRecord[];
-    }
-    const raw = localStorage.getItem(EVANGELISM_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
-    }
-  } catch (err) {
-    console.warn('Could not read local evangelism records:', err);
-  }
-  return [];
-}
-
-export function saveLocalEvangelismRecords(records: EvangelismRecord[]): void {
-  try {
-    const store = loadLocalStore();
-    store.tables.evangelism_records = records;
-    saveLocalStore(store);
-    localStorage.setItem(EVANGELISM_STORAGE_KEY, JSON.stringify(records));
-  } catch (err) {
-    console.warn('Could not save local evangelism records:', err);
-  }
-}
-
 export async function fetchEvangelismRecords(church?: string, leaderId?: string): Promise<EvangelismRecord[]> {
-  const local = getLocalEvangelismRecords();
   const client = getSupabase();
-  if (client) {
-    try {
-      let query = client.from('evangelism_records').select('*').order('date_won', { ascending: false });
-      if (church && church.toLowerCase() !== 'all') {
-        query = query.ilike('church', church);
-      }
-      if (leaderId) {
-        query = query.eq('leader_id', leaderId);
-      }
-      const { data, error } = await query;
-      if (!error && data) {
-        const mapped: EvangelismRecord[] = data.map((r: any) => ({
-          id: r.id,
-          fullName: r.full_name,
-          phone: r.phone,
-          gender: r.gender,
-          location: r.location,
-          dateWon: r.date_won,
-          leaderId: r.leader_id,
-          leaderName: r.leader_name,
-          cellOrPcfName: r.cell_or_pcf_name,
-          church: r.church,
-          notes: r.notes,
-          status: (r.status as any) || 'Soul Won',
-          memberId: r.member_id,
-          createdAt: r.created_at || new Date().toISOString(),
-        }));
-        // Merge with any unsynced local records
-        const map = new Map<string, EvangelismRecord>();
-        mapped.forEach(m => map.set(m.id, m));
-        local.forEach(l => { if (!map.has(l.id)) map.set(l.id, l); });
-        const merged = Array.from(map.values());
-        saveLocalEvangelismRecords(merged);
-        return filterRecords(merged, church, leaderId);
-      }
-    } catch (err) {
-      console.warn('Supabase fetchEvangelismRecords error, falling back to local:', err);
-    }
-  }
+  if (!client) return [];
 
-  return filterRecords(local, church, leaderId);
+  try {
+    let query = client.from('evangelism_records').select('*').order('date_won', { ascending: false });
+    if (church && church.toLowerCase() !== 'all') {
+      query = query.ilike('church', church);
+    }
+    if (leaderId) {
+      query = query.eq('leader_id', leaderId);
+    }
+    const { data, error } = await query;
+    if (error || !Array.isArray(data)) {
+      if (error) console.warn('Supabase fetchEvangelismRecords error:', error.message);
+      return [];
+    }
+    const mapped: EvangelismRecord[] = data.map((r: any) => ({
+      id: r.id,
+      fullName: r.full_name,
+      phone: r.phone,
+      gender: r.gender,
+      location: r.location,
+      dateWon: r.date_won,
+      leaderId: r.leader_id,
+      leaderName: r.leader_name,
+      cellOrPcfName: r.cell_or_pcf_name,
+      church: r.church,
+      notes: r.notes,
+      status: (r.status as any) || 'Soul Won',
+      memberId: r.member_id,
+      createdAt: r.created_at || new Date().toISOString(),
+    }));
+    return filterRecords(mapped, church, leaderId);
+  } catch (err) {
+    console.warn('Supabase fetchEvangelismRecords error:', err);
+    return [];
+  }
 }
 
 function filterRecords(records: EvangelismRecord[], church?: string, leaderId?: string): EvangelismRecord[] {
@@ -96,67 +59,45 @@ function filterRecords(records: EvangelismRecord[], church?: string, leaderId?: 
 }
 
 export async function saveEvangelismRecord(record: EvangelismRecord): Promise<boolean> {
-  const current = getLocalEvangelismRecords();
-  const existingIdx = current.findIndex(r => r.id === record.id);
-  let updated: EvangelismRecord[];
-  if (existingIdx >= 0) {
-    updated = [...current];
-    updated[existingIdx] = record;
-  } else {
-    updated = [record, ...current];
-  }
-  saveLocalEvangelismRecords(updated);
-
   try {
     const res = await rawPortal({ action: 'saveEvangelismRecords', record });
     if (res?.error) {
       console.warn('Portal saveEvangelismRecord warning:', res.error.message || res.error);
+      return false;
     }
+    return Boolean(res?.success);
   } catch (err) {
     console.warn('Portal saveEvangelismRecord error:', err);
+    return false;
   }
-
-  return true;
 }
 
 export async function saveEvangelismRecords(records: EvangelismRecord[]): Promise<boolean> {
-  const current = getLocalEvangelismRecords();
-  const map = new Map<string, EvangelismRecord>();
-  current.forEach(r => map.set(r.id, r));
-  records.forEach(r => map.set(r.id, r));
-  const merged = Array.from(map.values());
-  saveLocalEvangelismRecords(merged);
-
   try {
     const res = await rawPortal({ action: 'saveEvangelismRecords', records });
     if (res?.error) {
       console.warn('Portal saveEvangelismRecords warning:', res.error.message || res.error);
+      return false;
     }
+    return Boolean(res?.success);
   } catch (err) {
     console.warn('Portal saveEvangelismRecords error:', err);
+    return false;
   }
-
-  return true;
 }
 
 export async function updateEvangelismRecord(id: string, updates: Partial<EvangelismRecord>): Promise<boolean> {
-  const current = getLocalEvangelismRecords();
-  const idx = current.findIndex(r => r.id === id);
-  if (idx >= 0) {
-    current[idx] = { ...current[idx], ...updates };
-    saveLocalEvangelismRecords(current);
-  }
-
   try {
     const res = await rawPortal({ action: 'updateEvangelismRecord', id, updates });
     if (res?.error) {
       console.warn('Portal updateEvangelismRecord warning:', res.error.message || res.error);
+      return false;
     }
+    return Boolean(res?.success);
   } catch (err) {
     console.warn('Portal updateEvangelismRecord error:', err);
+    return false;
   }
-
-  return true;
 }
 
 /**
