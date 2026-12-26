@@ -1264,6 +1264,148 @@ export async function fetchServiceSchedulesFromSupabase(): Promise<ServiceSchedu
   }
 }
 
+export interface ServiceTypeEntry {
+  id: string;
+  name: string;
+  description?: string | null;
+  churchId?: string | null;
+  churchName?: string | null;
+  isGlobal: boolean;
+  startTime?: string | null;
+  lateAfterMinutes: number;
+}
+
+export interface ServiceTypeCatalog {
+  global: ServiceTypeEntry[];
+  byChurchId: Record<string, ServiceTypeEntry[]>;
+  byChurchName: Record<string, ServiceTypeEntry[]>;
+  all: ServiceTypeEntry[];
+}
+
+export async function fetchServiceTypeCatalogFromSupabase(): Promise<ServiceTypeCatalog> {
+  const defaultGlobal: ServiceTypeEntry[] = [
+    { id: 'default-sunday', name: 'Sunday Service', isGlobal: true, startTime: '08:00', lateAfterMinutes: 15 },
+    { id: 'default-midweek', name: 'Midweek Service', isGlobal: true, startTime: '18:00', lateAfterMinutes: 15 },
+    { id: 'default-special', name: 'Special Service', isGlobal: true, startTime: null, lateAfterMinutes: 15 },
+  ];
+  const fallback: ServiceTypeCatalog = { global: defaultGlobal, byChurchId: {}, byChurchName: {}, all: defaultGlobal };
+
+  try {
+    const res = await rawPortal({ action: 'publicServiceTypes' });
+    if (res?.success && Array.isArray(res.all)) {
+      return {
+        global: Array.isArray(res.global) && res.global.length > 0 ? res.global : defaultGlobal,
+        byChurchId: res.byChurchId || {},
+        byChurchName: res.byChurchName || {},
+        all: res.all.length > 0 ? res.all : defaultGlobal,
+      };
+    }
+  } catch {
+    // Fallback to direct table read below
+  }
+
+  const client = getSupabase();
+  if (!client) return fallback;
+  try {
+    const { data, error } = await client
+      .from('service_types')
+      .select('id, church_id, name, description, is_global, is_active, start_time, late_after_minutes')
+      .eq('is_active', true)
+      .order('created_at', { ascending: true });
+    if (error || !data || data.length === 0) return fallback;
+
+    const global: ServiceTypeEntry[] = [];
+    const byChurchId: Record<string, ServiceTypeEntry[]> = {};
+    const all: ServiceTypeEntry[] = [];
+    for (const r of data as any[]) {
+      const churchId = r.church_id ? String(r.church_id) : null;
+      const item: ServiceTypeEntry = {
+        id: r.id,
+        name: r.name,
+        description: r.description || null,
+        churchId,
+        isGlobal: Boolean(r.is_global || !churchId),
+        startTime: r.start_time || null,
+        lateAfterMinutes: r.late_after_minutes !== undefined && r.late_after_minutes !== null ? Number(r.late_after_minutes) : 15,
+      };
+      all.push(item);
+      if (item.isGlobal) {
+        global.push(item);
+      } else if (churchId) {
+        if (!byChurchId[churchId]) byChurchId[churchId] = [];
+        byChurchId[churchId].push(item);
+      }
+    }
+    return {
+      global: global.length > 0 ? global : defaultGlobal,
+      byChurchId,
+      byChurchName: {},
+      all: all.length > 0 ? all : defaultGlobal,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export async function addChurchServiceType(params: {
+  name: string;
+  description?: string;
+  startTime?: string;
+  lateAfterMinutes?: number;
+  churchId?: string;
+  isGlobal?: boolean;
+}): Promise<{ ok: boolean; serviceType?: ServiceTypeEntry; error?: string }> {
+  try {
+    const res = await rawPortal({
+      action: 'addChurchServiceType',
+      name: params.name.trim(),
+      description: params.description?.trim() || undefined,
+      startTime: params.startTime || undefined,
+      lateAfterMinutes: params.lateAfterMinutes ?? 15,
+      churchId: params.churchId,
+      isGlobal: params.isGlobal,
+    });
+    if (res?.success && res.serviceType) {
+      const r = res.serviceType;
+      return {
+        ok: true,
+        serviceType: {
+          id: r.id,
+          name: r.name,
+          description: r.description || null,
+          churchId: r.church_id || null,
+          isGlobal: Boolean(r.is_global),
+          startTime: r.start_time || null,
+          lateAfterMinutes: Number(r.late_after_minutes ?? 15) || 0,
+        },
+      };
+    }
+    return {
+      ok: false,
+      error: res?.error?.message || res?.error || 'Could not add service program.',
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Could not add service program.' };
+  }
+}
+
+export async function deleteChurchServiceType(params: {
+  id?: string;
+  name?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await rawPortal({
+      action: 'deleteChurchServiceType',
+      id: params.id,
+      name: params.name,
+    });
+    if (res?.success) return { ok: true };
+    return { ok: false, error: res?.error?.message || res?.error || 'Could not remove service program.' };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Could not remove service program.' };
+  }
+}
+
 export async function saveServiceTypeToSupabase(name: string, description?: string): Promise<boolean> {
   const trimmed = name.trim();
   if (!trimmed) return false;

@@ -187,6 +187,31 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     }
   };
 
+  const handleManualStatusCheck = async () => {
+    if (!externalRef) return;
+    setLoading(true);
+    setError('');
+    try {
+      const res = await rawPortal({
+        action: 'moolreStatus',
+        externalRef,
+      });
+      setLoading(false);
+      if (res?.success && res?.status === 'paid') {
+        if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
+        setStep('success');
+        onSuccess();
+      } else if (res?.status === 'failed') {
+        setError(res?.error?.message || res?.error || 'Payment was declined or timed out.');
+      } else {
+        setError('Payment is still pending confirmation. If you entered your PIN, wait a few seconds and tap Check Status again.');
+      }
+    } catch (err: any) {
+      setLoading(false);
+      setError(err?.message || 'Could not check payment status. Please try again.');
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-fade-in">
       <div className="relative w-full max-w-lg rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-6 sm:p-8 overflow-hidden text-slate-900 dark:text-slate-100">
@@ -283,7 +308,12 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               </p>
             </div>
 
-            <div className="pt-2 flex items-center justify-end gap-2.5">
+            <div className="pt-2 flex flex-wrap items-center justify-end gap-2.5">
+              {externalRef && (
+                <Button type="button" variant="secondary" onClick={handleManualStatusCheck} disabled={loading}>
+                  Check Status
+                </Button>
+              )}
               <Button type="button" variant="secondary" onClick={onClose} disabled={loading}>
                 Cancel
               </Button>
@@ -404,7 +434,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             <div className="space-y-1">
               <h4 className="text-lg font-extrabold text-emerald-700 dark:text-emerald-400">Payment Confirmed!</h4>
               <p className="text-xs text-slate-600 dark:text-slate-400 max-w-sm mx-auto leading-relaxed">
-                GH₵ {billing.amount}.00 approved. <strong>{churchName}</strong>'s subscription for{' '}
+                GH₵ {Number(billing.amount ?? 0).toFixed(2)} approved. <strong>{churchName}</strong>'s subscription for{' '}
                 <strong>{billing.periodLabel || billing.period}</strong> is now active.
               </p>
             </div>

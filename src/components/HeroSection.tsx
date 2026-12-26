@@ -7,6 +7,8 @@ type Tab = 'home' | 'attendance' | 'leader_reg' | 'admin_signup' | 'login' | 'ce
 
 interface HeroSectionProps {
   onNavigate: (tab: Tab) => void;
+  hasSavedPass?: boolean;
+  onOpenMyCode?: () => void;
 }
 
 interface ActionCard {
@@ -58,7 +60,11 @@ const actionCards: ActionCard[] = [
   },
 ];
 
-export const HeroSection: React.FC<HeroSectionProps> = ({ onNavigate }) => {
+export const HeroSection: React.FC<HeroSectionProps> = ({
+  onNavigate,
+  hasSavedPass = false,
+  onOpenMyCode,
+}) => {
   const reducedMotion = useReducedMotion();
 
   return (
@@ -120,6 +126,17 @@ export const HeroSection: React.FC<HeroSectionProps> = ({ onNavigate }) => {
                 </span>
                 <span>Check In for Service</span>
               </Button>
+
+              {hasSavedPass && onOpenMyCode && (
+                <Button
+                  variant="primary"
+                  onClick={onOpenMyCode}
+                  className="rounded-2xl px-5 sm:px-6 py-3 font-bold text-xs sm:text-sm shadow-md flex items-center gap-2 transition-all"
+                >
+                  <span className="material-symbols-outlined text-[20px]">qr_code_2</span>
+                  <span>My Code</span>
+                </Button>
+              )}
 
               <Button
                 variant="ghost"

@@ -110,7 +110,7 @@ const StatusSchema = z.object({
 
 async function markTransactionPaid(tx: any, externalRef: string, rawPayload: unknown, actor: string) {
   const now = new Date().toISOString();
-  await admin
+  const { error: txUpdateErr } = await admin
     .from('payment_transactions')
     .update({
       status: 'paid',
@@ -118,8 +118,12 @@ async function markTransactionPaid(tx: any, externalRef: string, rawPayload: unk
       updated_at: now,
     })
     .eq('id', tx.id);
+  if (txUpdateErr) {
+    console.error('Failed to mark payment transaction paid:', txUpdateErr);
+    throw new Error('Could not record confirmed payment. Please retry status check.');
+  }
 
-  await admin.from('church_subscriptions').upsert(
+  const { error: subErr } = await admin.from('church_subscriptions').upsert(
     {
       church_name: tx.church_name,
       church_id: tx.church_id,
@@ -133,6 +137,10 @@ async function markTransactionPaid(tx: any, externalRef: string, rawPayload: unk
     },
     { onConflict: 'church_name,period' }
   );
+  if (subErr) {
+    console.error('Failed to activate church subscription:', subErr);
+    throw new Error('Payment received, but subscription activation failed. Please contact support or retry status check.');
+  }
 
   await admin.from('audit_logs').insert({
     actor,

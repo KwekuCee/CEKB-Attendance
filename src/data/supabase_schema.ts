@@ -469,9 +469,16 @@ CREATE TABLE IF NOT EXISTS public.service_types (
     is_global BOOLEAN DEFAULT TRUE,
     is_active BOOLEAN DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT uq_service_types_name UNIQUE (name)
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_service_types_global_name
+    ON public.service_types (lower(name))
+    WHERE is_global = TRUE;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_service_types_church_name
+    ON public.service_types (church_id, lower(name))
+    WHERE is_global = FALSE AND church_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS public.attendance_records (
     id VARCHAR(100) PRIMARY KEY DEFAULT ('ATT-' || gen_random_uuid()::text),

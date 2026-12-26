@@ -1764,6 +1764,136 @@ export async function runLocalPortal(payload: Record<string, any>, explicitToken
     return { success: true, goal: current[targetChurch], goals: session.role === 'Superadmin' ? current : { [targetChurch]: current[targetChurch] } };
   }
 
+  if (action === 'publicServiceTypes') {
+    const churchesList = store.tables.churches || [];
+    const churchNameById = new Map<string, string>();
+    for (const c of churchesList) {
+      if (c?.id && c?.name) churchNameById.set(String(c.id), String(c.name));
+    }
+    const rows = (store.tables.service_types || []).filter((s: any) => s.is_active !== false);
+    const global: any[] = [];
+    const byChurchId: Record<string, any[]> = {};
+    const byChurchName: Record<string, any[]> = {};
+    const all: any[] = [];
+
+    for (const r of rows) {
+      const churchId = r.church_id ? String(r.church_id) : null;
+      const isGlobal = Boolean(r.is_global || !churchId);
+      const churchName = churchId ? churchNameById.get(churchId) || null : null;
+      const entry = {
+        id: r.id,
+        name: r.name,
+        description: r.description || null,
+        churchId,
+        churchName,
+        isGlobal,
+        startTime: r.start_time || null,
+        lateAfterMinutes: Number(r.late_after_minutes ?? 15),
+      };
+      all.push(entry);
+      if (isGlobal) {
+        global.push(entry);
+      } else {
+        if (churchId) {
+          if (!byChurchId[churchId]) byChurchId[churchId] = [];
+          byChurchId[churchId].push(entry);
+        }
+        if (churchName) {
+          const k = churchName.trim().toLowerCase();
+          if (!byChurchName[k]) byChurchName[k] = [];
+          byChurchName[k].push(entry);
+        }
+      }
+    }
+    return { success: true, global, byChurchId, byChurchName, all };
+  }
+
+  if (action === 'addChurchServiceType') {
+    if (!session) return { error: { message: 'Authentication required' } };
+    if (!['Superadmin', 'Church Pastor', 'Church Admin', 'Developer'].includes(session.role)) {
+      return { error: { message: 'Permission denied.' } };
+    }
+    const name = String(payload.name || '').trim();
+    if (name.length < 2 || name.length > 80) {
+      return { error: { message: 'Service/program name must be between 2 and 80 characters.' } };
+    }
+    const startTimeRaw = payload.startTime ? String(payload.startTime).trim() : '';
+    if (startTimeRaw && !/^\d{2}:\d{2}$/.test(startTimeRaw)) {
+      return { error: { message: 'Start time must use HH:MM format.' } };
+    }
+    const isGlobalRole = session.role === 'Superadmin' || session.role === 'Developer';
+    const isGlobal = isGlobalRole ? Boolean(payload.isGlobal) : false;
+    const churchId = isGlobal ? null : (isGlobalRole ? (payload.churchId || null) : (session.church_id || null));
+    if (!isGlobal && !churchId) {
+      return { error: { message: 'Your account is not linked to a church branch.' } };
+    }
+    const lateAfterMinutes = Math.max(0, Math.min(240, Math.round(Number(payload.lateAfterMinutes ?? 15) || 0)));
+    const list = store.tables.service_types || [];
+    const existing = list.find(
+      (s: any) =>
+        Boolean(s.is_global) === isGlobal &&
+        String(s.church_id || '') === String(churchId || '') &&
+        String(s.name || '').toLowerCase() === name.toLowerCase(),
+    );
+    if (existing && existing.is_active !== false) {
+      return { error: { message: `"${name}" already exists.` } };
+    }
+    let record: any;
+    if (existing) {
+      existing.is_active = true;
+      existing.description = payload.description || existing.description || null;
+      existing.start_time = startTimeRaw || existing.start_time || null;
+      existing.late_after_minutes = lateAfterMinutes;
+      record = existing;
+    } else {
+      record = {
+        id: `srv-${Date.now()}`,
+        name,
+        description: payload.description ? String(payload.description).trim() : null,
+        church_id: churchId,
+        is_global: isGlobal,
+        is_active: true,
+        start_time: startTimeRaw || null,
+        late_after_minutes: lateAfterMinutes,
+        created_at: new Date().toISOString(),
+      };
+      list.push(record);
+    }
+    store.tables.service_types = list;
+    saveLocalStore(store);
+    return {
+      success: true,
+      serviceType: {
+        id: record.id,
+        name: record.name,
+        description: record.description || null,
+        churchId: record.church_id || null,
+        isGlobal: Boolean(record.is_global),
+        startTime: record.start_time || null,
+        lateAfterMinutes: Number(record.late_after_minutes ?? 15),
+      },
+    };
+  }
+
+  if (action === 'deleteChurchServiceType') {
+    if (!session) return { error: { message: 'Authentication required' } };
+    if (!['Superadmin', 'Church Pastor', 'Church Admin', 'Developer'].includes(session.role)) {
+      return { error: { message: 'Permission denied.' } };
+    }
+    const id = String(payload.id || '').trim();
+    const list = store.tables.service_types || [];
+    const target = list.find((s: any) => String(s.id) === id);
+    if (!target) return { error: { message: 'Service/program not found.' } };
+    const isGlobalRole = session.role === 'Superadmin' || session.role === 'Developer';
+    if (!isGlobalRole && (target.is_global || !target.church_id || target.church_id !== session.church_id)) {
+      return { error: { message: 'You can only remove custom programs created by your church.' } };
+    }
+    target.is_active = false;
+    store.tables.service_types = list;
+    saveLocalStore(store);
+    return { success: true };
+  }
+
   if (action === 'saveServiceTiming') {
     if (!session) return { error: { message: 'Authentication required' } };
     if (!['Superadmin', 'Church Pastor', 'Church Admin', 'Developer'].includes(session.role)) {
@@ -1771,14 +1901,35 @@ export async function runLocalPortal(payload: Record<string, any>, explicitToken
     }
     const name = String(payload.name || '').trim();
     const startTime = payload.startTime ? String(payload.startTime).trim() : null;
+    if (startTime && !/^\d{2}:\d{2}$/.test(startTime)) {
+      return { error: { message: 'Start time must use HH:MM format.' } };
+    }
     const lateAfterMinutes = Math.max(0, Math.min(240, Math.round(Number(payload.lateAfterMinutes ?? 15) || 0)));
     const list = store.tables.service_types || [];
-    const existing = list.find((s: any) => String(s.name || '').toLowerCase() === name.toLowerCase());
+    const isGlobalRole = session.role === 'Superadmin' || session.role === 'Developer';
+    const existing =
+      (!isGlobalRole && session.church_id
+        ? list.find((s: any) => s.church_id === session.church_id && String(s.name || '').toLowerCase() === name.toLowerCase())
+        : undefined) ||
+      list.find((s: any) => s.is_global && String(s.name || '').toLowerCase() === name.toLowerCase()) ||
+      list.find((s: any) => String(s.name || '').toLowerCase() === name.toLowerCase());
     if (existing) {
+      if (!isGlobalRole && !existing.is_global && existing.church_id && existing.church_id !== session.church_id) {
+        return { error: { message: 'You can only edit service timings for your own church.' } };
+      }
       existing.start_time = startTime;
       existing.late_after_minutes = lateAfterMinutes;
     } else {
-      list.push({ id: `srv-${Date.now()}`, name, is_global: true, is_active: true, start_time: startTime, late_after_minutes: lateAfterMinutes, created_at: new Date().toISOString() });
+      list.push({
+        id: `srv-${Date.now()}`,
+        name,
+        church_id: isGlobalRole ? null : (session.church_id || null),
+        is_global: isGlobalRole,
+        is_active: true,
+        start_time: startTime,
+        late_after_minutes: lateAfterMinutes,
+        created_at: new Date().toISOString(),
+      });
     }
     store.tables.service_types = list;
     saveLocalStore(store);

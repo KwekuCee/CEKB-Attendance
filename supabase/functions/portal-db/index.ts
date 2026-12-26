@@ -500,18 +500,27 @@ async function handleQuery(body: QueryRequest, session: Session | null) {
     if (serviceNames.length > 0) {
       const { data: svcRows } = await admin
         .from('service_types')
-        .select('name, start_time, late_after_minutes')
+        .select('name, church_id, is_global, start_time, late_after_minutes')
         .eq('is_active', true);
-      const svcMap = new Map<string, { start_time: string | null; late_after_minutes: number }>();
+      const globalSvcMap = new Map<string, { start_time: string | null; late_after_minutes: number }>();
+      const churchSvcMap = new Map<string, { start_time: string | null; late_after_minutes: number }>();
       for (const s of svcRows || []) {
-        svcMap.set(String((s as any).name || '').trim().toLowerCase(), {
+        const key = String((s as any).name || '').trim().toLowerCase();
+        const entry = {
           start_time: (s as any).start_time || null,
           late_after_minutes: Number((s as any).late_after_minutes ?? 15) || 0,
-        });
+        };
+        if ((s as any).is_global || !(s as any).church_id) {
+          globalSvcMap.set(key, entry);
+        } else {
+          churchSvcMap.set(`${String((s as any).church_id)}::${key}`, entry);
+        }
       }
       for (const r of rows) {
         if (!r || typeof r !== 'object') continue;
-        const sched = svcMap.get(String(r.service_type || '').trim().toLowerCase());
+        const nameKey = String(r.service_type || '').trim().toLowerCase();
+        const churchKey = r.church_id ? `${String(r.church_id)}::${nameKey}` : '';
+        const sched = (churchKey && churchSvcMap.get(churchKey)) || globalSvcMap.get(nameKey);
         if (sched?.start_time) {
           const startMins = parsePortalClockMinutes(sched.start_time);
           const checkInMins = parsePortalClockMinutes(String(r.checked_in_time || r.checked_in_at || ''));
@@ -3274,6 +3283,188 @@ async function handleSaveBranchGoals(body: any, session: Session | null) {
   return json({ success: true, goal: current[targetChurch], goals: session.role === 'Superadmin' ? current : { [targetChurch]: current[targetChurch] } });
 }
 
+async function handlePublicServiceTypes() {
+  const [{ data: svcRows }, { data: churchRows }] = await Promise.all([
+    admin
+      .from('service_types')
+      .select('id, church_id, name, description, is_global, is_active, start_time, late_after_minutes, created_at')
+      .eq('is_active', true)
+      .order('created_at', { ascending: true }),
+    admin.from('churches').select('id, name'),
+  ]);
+
+  const churchNameById = new Map<string, string>();
+  for (const ch of churchRows || []) {
+    if (ch?.id && ch?.name) churchNameById.set(String(ch.id), String(ch.name));
+  }
+
+  const global: any[] = [];
+  const byChurchId: Record<string, any[]> = {};
+  const byChurchName: Record<string, any[]> = {};
+  const all: any[] = [];
+
+  for (const row of svcRows || []) {
+    const churchId = (row as any).church_id ? String((row as any).church_id) : null;
+    const churchName = churchId ? (churchNameById.get(churchId) || null) : null;
+    const item = {
+      id: (row as any).id,
+      name: String((row as any).name || '').trim(),
+      description: (row as any).description || null,
+      churchId,
+      churchName,
+      isGlobal: Boolean((row as any).is_global || !churchId),
+      startTime: (row as any).start_time || null,
+      lateAfterMinutes: Number((row as any).late_after_minutes ?? 15) || 0,
+    };
+    if (!item.name) continue;
+    all.push(item);
+    if (item.isGlobal) {
+      global.push(item);
+    } else if (churchId) {
+      if (!byChurchId[churchId]) byChurchId[churchId] = [];
+      byChurchId[churchId].push(item);
+      if (churchName) {
+        const key = churchName.trim().toLowerCase();
+        if (!byChurchName[key]) byChurchName[key] = [];
+        byChurchName[key].push(item);
+      }
+    }
+  }
+
+  return json({ success: true, global, byChurchId, byChurchName, all });
+}
+
+async function handleAddChurchServiceType(body: any, session: Session | null) {
+  if (!session) return json({ error: { message: 'Authentication required' } }, 401);
+  if (!['Superadmin', 'Church Pastor', 'Church Admin', 'Developer'].includes(session.role)) {
+    return json({ error: { message: 'Only church pastors, administrators, and group leaders can add service programs.' } }, 403);
+  }
+  const name = String(body.name || '').trim().replace(/\s+/g, ' ');
+  if (name.length < 2 || name.length > 80) {
+    return json({ error: { message: 'Program name must be between 2 and 80 characters.' } }, 400);
+  }
+  const description = body.description ? String(body.description).trim().slice(0, 240) : null;
+  const rawStart = body.startTime ? String(body.startTime).trim() : '';
+  const startTime = /^\d{2}:\d{2}$/.test(rawStart) ? rawStart : null;
+  const lateAfterMinutes = Math.max(0, Math.min(240, Math.round(Number(body.lateAfterMinutes ?? 15) || 0)));
+
+  const isGlobalRequested = Boolean(body.isGlobal) && (session.role === 'Superadmin' || session.role === 'Developer');
+  let targetChurchId: string | null = null;
+  if (!isGlobalRequested) {
+    if (session.role === 'Superadmin' || session.role === 'Developer') {
+      targetChurchId = body.churchId ? String(body.churchId).trim() : session.church_id;
+    } else {
+      targetChurchId = session.church_id;
+    }
+    if (!targetChurchId) {
+      return json({ error: { message: 'Your account must be linked to a church branch to add a church program.' } }, 400);
+    }
+  }
+
+  const dupQuery = admin
+    .from('service_types')
+    .select('id, is_active')
+    .ilike('name', name);
+  const { data: existing } = isGlobalRequested
+    ? await dupQuery.eq('is_global', true).maybeSingle()
+    : await dupQuery.eq('church_id', targetChurchId!).eq('is_global', false).maybeSingle();
+
+  if (existing) {
+    if ((existing as any).is_active === false) {
+      const { data: reactivated, error: reactErr } = await admin
+        .from('service_types')
+        .update({ description, start_time: startTime, late_after_minutes: lateAfterMinutes, is_active: true })
+        .eq('id', (existing as any).id)
+        .select('id, church_id, name, description, is_global, is_active, start_time, late_after_minutes')
+        .single();
+      if (reactErr) return json({ error: { message: reactErr.message } }, 400);
+      return json({ success: true, serviceType: reactivated });
+    }
+    return json({ error: { message: `"${name}" already exists for ${isGlobalRequested ? 'default services' : 'your church'}.` } }, 409);
+  }
+
+  const { data: created, error } = await admin
+    .from('service_types')
+    .insert({
+      name,
+      description: description || (isGlobalRequested ? 'Global Church Service Program' : 'Church Program / Special Service'),
+      church_id: isGlobalRequested ? null : targetChurchId,
+      is_global: isGlobalRequested,
+      is_active: true,
+      start_time: startTime,
+      late_after_minutes: lateAfterMinutes,
+    })
+    .select('id, church_id, name, description, is_global, is_active, start_time, late_after_minutes')
+    .single();
+
+  if (error) {
+    if (String((error as any).code || '') === '23505') {
+      return json(
+        {
+          error: {
+            message:
+              'A program with this name already exists. Apply the latest service_types migration to allow identical custom names across different churches.',
+          },
+        },
+        409,
+      );
+    }
+    return json({ error: { message: error.message } }, 400);
+  }
+
+  await admin.from('audit_logs').insert({
+    actor: session.user_name || session.user_email || session.role,
+    action: `Added ${isGlobalRequested ? 'global' : `${session.church_name || 'church'}`} service program "${name}"`,
+    category: 'Settings',
+    icon: 'event',
+  });
+
+  return json({ success: true, serviceType: created });
+}
+
+async function handleDeleteChurchServiceType(body: any, session: Session | null) {
+  if (!session) return json({ error: { message: 'Authentication required' } }, 401);
+  if (!['Superadmin', 'Church Pastor', 'Church Admin', 'Developer'].includes(session.role)) {
+    return json({ error: { message: 'Not allowed.' } }, 403);
+  }
+  const id = String(body.id || '').trim();
+  const name = String(body.name || '').trim();
+  if (!id && !name) return json({ error: { message: 'Program id or name is required.' } }, 400);
+
+  let row: any = null;
+  if (id) {
+    const { data } = await admin.from('service_types').select('id, name, church_id, is_global').eq('id', id).maybeSingle();
+    row = data;
+  } else if (session.church_id) {
+    const { data } = await admin
+      .from('service_types')
+      .select('id, name, church_id, is_global')
+      .eq('church_id', session.church_id)
+      .eq('is_global', false)
+      .ilike('name', name)
+      .maybeSingle();
+    row = data;
+  }
+  if (!row) return json({ error: { message: 'Service program not found.' } }, 404);
+
+  const isGlobalManager = session.role === 'Superadmin' || session.role === 'Developer';
+  if (!isGlobalManager && (row.is_global || !session.church_id || String(row.church_id) !== String(session.church_id))) {
+    return json({ error: { message: 'You can only remove custom programs created by your own church.' } }, 403);
+  }
+
+  const { error } = await admin.from('service_types').update({ is_active: false }).eq('id', row.id);
+  if (error) return json({ error: { message: error.message } }, 400);
+
+  await admin.from('audit_logs').insert({
+    actor: session.user_name || session.user_email || session.role,
+    action: `Removed service program "${row.name}"`,
+    category: 'Settings',
+    icon: 'delete',
+  });
+
+  return json({ success: true });
+}
+
 async function handleSaveServiceTiming(body: any, session: Session | null) {
   if (!session) return json({ error: { message: 'Authentication required' } }, 401);
   if (!['Superadmin', 'Church Pastor', 'Church Admin', 'Developer'].includes(session.role)) {
@@ -3281,11 +3472,43 @@ async function handleSaveServiceTiming(body: any, session: Session | null) {
   }
   const name = String(body.name || '').trim();
   if (!name) return json({ error: { message: 'Service name is required.' } }, 400);
-  const startTime = body.startTime ? String(body.startTime).trim().slice(0, 10) : null;
+  const rawStart = body.startTime ? String(body.startTime).trim().slice(0, 10) : '';
+  const startTime = /^\d{2}:\d{2}$/.test(rawStart) ? rawStart : null;
   const lateAfterMinutes = Math.max(0, Math.min(240, Math.round(Number(body.lateAfterMinutes ?? 15) || 0)));
 
-  const { data: existing } = await admin.from('service_types').select('id').ilike('name', name).maybeSingle();
+  let existing: any = null;
+  if (session.church_id && (session.role === 'Church Pastor' || session.role === 'Church Admin')) {
+    const { data: churchMatch } = await admin
+      .from('service_types')
+      .select('id, church_id, is_global')
+      .eq('church_id', session.church_id)
+      .ilike('name', name)
+      .maybeSingle();
+    existing = churchMatch;
+  }
+  if (!existing) {
+    const { data: globalMatch } = await admin
+      .from('service_types')
+      .select('id, church_id, is_global')
+      .eq('is_global', true)
+      .ilike('name', name)
+      .maybeSingle();
+    existing = globalMatch;
+  }
+  if (!existing) {
+    const { data: anyMatch } = await admin
+      .from('service_types')
+      .select('id, church_id, is_global')
+      .ilike('name', name)
+      .maybeSingle();
+    existing = anyMatch;
+  }
+
   if (existing) {
+    const isGlobalManager = session.role === 'Superadmin' || session.role === 'Developer';
+    if (!isGlobalManager && !existing.is_global && existing.church_id && String(existing.church_id) !== String(session.church_id || '')) {
+      return json({ error: { message: 'You can only update timings for default services or your own church programs.' } }, 403);
+    }
     const { error } = await admin.from('service_types').update({
       start_time: startTime,
       late_after_minutes: lateAfterMinutes,
@@ -3474,6 +3697,12 @@ Deno.serve(async (req) => {
         return await handleGetBranchGoals(session);
       case 'saveBranchGoals':
         return await handleSaveBranchGoals(body, session);
+      case 'publicServiceTypes':
+        return await handlePublicServiceTypes();
+      case 'addChurchServiceType':
+        return await handleAddChurchServiceType(body, session);
+      case 'deleteChurchServiceType':
+        return await handleDeleteChurchServiceType(body, session);
       case 'saveServiceTiming':
         return await handleSaveServiceTiming(body, session);
       case 'moolreInitiate':

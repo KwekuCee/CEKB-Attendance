@@ -6,15 +6,17 @@ import { motion } from 'motion/react';
 import { Member, Leader, ChurchBranch, ChurchAdminAccount, AttendanceRecord, AuthSessionUser } from '../types';
 import { getSupabase } from '../lib/supabase';
 import { FOUNDATION_SCHOOL_CLASSES, STANDARD_SERVICE_TYPES, parseFoundationClassNumber, getFoundationClassLabel } from '../data/constants';
-import { clearStoredSession, authenticateUserWithDatabase, sendPasswordResetEmail, fetchServiceTypesFromSupabase, sendAttendanceEmailToChurchAdmin, uploadMemberPhoto, uploadProfilePhoto, sendAdminVerificationEmail, syncLeaderAsMember, generateLeaderCode, sendQrPassEmails } from '../lib/supabaseService';
+import { clearStoredSession, authenticateUserWithDatabase, sendPasswordResetEmail, fetchServiceTypeCatalogFromSupabase, type ServiceTypeCatalog, sendAttendanceEmailToChurchAdmin, uploadMemberPhoto, uploadProfilePhoto, sendAdminVerificationEmail, syncLeaderAsMember, generateLeaderCode, sendQrPassEmails } from '../lib/supabaseService';
 import { ChurchLogo } from './ChurchLogo';
 import { HeroSection } from './HeroSection';
 import { Button } from './Button';
 import { CellReportForm } from './CellReportForm';
+import { MyCodeModal } from './MyCodeModal';
 import { rawPortal } from '../lib/rawPortal';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { findExistingChurchMember, generateMemberId } from '../utils/idUtils';
 import { getGroupNamesForLeader } from '../utils/analyticsUtils';
+import { getSavedMyPasses, saveMyPass, removeSavedMyPass, type SavedMyPass } from '../utils/myPassStorage';
 
 interface PublicPortalProps {
   members: Member[];
@@ -94,31 +96,18 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
     return effectiveChurches;
   }, [effectiveChurches]);
 
-  // Dynamic service types list from props and database
-  const [dbServiceTypes, setDbServiceTypes] = useState<string[]>([]);
+  // Dynamic service types catalog (global defaults + church-specific programs)
+  const [serviceCatalog, setServiceCatalog] = useState<ServiceTypeCatalog | null>(null);
+  const [savedPasses, setSavedPasses] = useState<SavedMyPass[]>(() => getSavedMyPasses());
+  const [showMyCodeModal, setShowMyCodeModal] = useState(false);
 
   useEffect(() => {
-    fetchServiceTypesFromSupabase().then(types => {
-      if (types && types.length > 0) {
-        setDbServiceTypes(types);
-      }
-    }).catch(() => {});
+    fetchServiceTypeCatalogFromSupabase()
+      .then((catalog) => {
+        if (catalog) setServiceCatalog(catalog);
+      })
+      .catch(() => {});
   }, []);
-
-  const effectiveServiceTypes = useMemo(() => {
-    const rawList: string[] = [];
-    if (Array.isArray(serviceTypes) && serviceTypes.length > 0) {
-      serviceTypes.forEach(s => {
-        if (typeof s === 'string') rawList.push(s);
-        else if (s && s.name && (s.active !== false)) rawList.push(s.name);
-      });
-    }
-    if (dbServiceTypes.length > 0) {
-      dbServiceTypes.forEach(s => rawList.push(s));
-    }
-    STANDARD_SERVICE_TYPES.forEach(s => rawList.push(s));
-    return Array.from(new Set(rawList.filter(Boolean)));
-  }, [serviceTypes, dbServiceTypes]);
 
   // --- 1. Self Attendance State ---
   const [attFullName, setAttFullName] = useState('');
@@ -146,6 +135,69 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
   const [isGeneratingQr, setIsGeneratingQr] = useState(false);
 
   const [isSubmittingAttendance, setIsSubmittingAttendance] = useState(false);
+
+  const selectedChurchObj = useMemo(
+    () =>
+      effectiveChurches.find(
+        (c) => c?.name && attChurch && c.name.trim().toLowerCase() === attChurch.trim().toLowerCase(),
+      ) || null,
+    [effectiveChurches, attChurch],
+  );
+
+  const churchCustomServiceTypes = useMemo(() => {
+    if (!serviceCatalog || !attChurch.trim()) return [];
+    const byId = selectedChurchObj?.id ? serviceCatalog.byChurchId?.[selectedChurchObj.id] || [] : [];
+    const byName = serviceCatalog.byChurchName?.[attChurch.trim().toLowerCase()] || [];
+    const seen = new Set<string>();
+    const combined: string[] = [];
+    for (const entry of [...byId, ...byName]) {
+      const name = String(entry?.name || '').trim();
+      const key = name.toLowerCase();
+      if (name && !seen.has(key)) {
+        seen.add(key);
+        combined.push(name);
+      }
+    }
+    return combined;
+  }, [serviceCatalog, selectedChurchObj, attChurch]);
+
+  const effectiveServiceTypes = useMemo(() => {
+    const rawList: string[] = [];
+    if (serviceCatalog) {
+      serviceCatalog.global.forEach((entry) => {
+        if (entry?.name) rawList.push(entry.name);
+      });
+    } else if (Array.isArray(serviceTypes) && serviceTypes.length > 0) {
+      serviceTypes.forEach((s) => {
+        if (typeof s === 'string') rawList.push(s);
+        else if (s && s.name && s.active !== false) rawList.push(s.name);
+      });
+    }
+    STANDARD_SERVICE_TYPES.forEach((s) => rawList.push(s));
+    churchCustomServiceTypes.forEach((s) => rawList.push(s));
+    const seen = new Set<string>();
+    const result: string[] = [];
+    for (const item of rawList) {
+      const clean = String(item || '').trim();
+      const key = clean.toLowerCase();
+      if (clean && !seen.has(key)) {
+        seen.add(key);
+        result.push(clean);
+      }
+    }
+    return result;
+  }, [serviceCatalog, serviceTypes, churchCustomServiceTypes]);
+
+  // Reset service type when changing church if the previous custom program does not belong to the new church
+  useEffect(() => {
+    if (effectiveServiceTypes.length === 0) return;
+    const stillValid = effectiveServiceTypes.some(
+      (srv) => srv.toLowerCase() === (attServiceType || '').toLowerCase(),
+    );
+    if (!stillValid) {
+      setAttServiceType(effectiveServiceTypes[0] || 'Sunday Service');
+    }
+  }, [effectiveServiceTypes, attServiceType]);
 
   // Auto-fill church when leader is chosen
   const handleInvitedByChange = (leaderId: string) => {
@@ -378,6 +430,21 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
       );
 
       if (existingCheckInToday) {
+        setSavedPasses(
+          saveMyPass({
+            memberId: activeMember.id,
+            fullName: activeMember.fullName,
+            phone: activeMember.phone,
+            email: activeMember.email,
+            church: attChurch,
+            role: activeMember.role,
+            location: activeMember.location,
+            occupation: activeMember.occupation,
+            education: activeMember.education,
+            foundationClass: activeMember.foundationClass,
+            lastServiceType: attServiceType,
+          }),
+        );
         setAttSuccessPass(existingCheckInToday);
         await generateAndDownloadQrPass(activeMember, attChurch, attServiceType, existingCheckInToday.timestamp);
         return;
@@ -408,6 +475,21 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
       };
 
       onConfirmAttendance(record);
+      setSavedPasses(
+        saveMyPass({
+          memberId: activeMember.id,
+          fullName: activeMember.fullName,
+          phone: activeMember.phone,
+          email: activeMember.email,
+          church: attChurch,
+          role: activeMember.role,
+          location: activeMember.location,
+          occupation: activeMember.occupation,
+          education: activeMember.education,
+          foundationClass: activeMember.foundationClass,
+          lastServiceType: attServiceType,
+        }),
+      );
       setAttSuccessPass(record);
 
       // Auto-generate and download QR pass
@@ -535,6 +617,21 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
       photoUrl: newLeader.photoUrl,
     };
     const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    setSavedPasses(
+      saveMyPass({
+        memberId: leaderAsMember.id,
+        fullName: leaderAsMember.fullName,
+        phone: leaderAsMember.phone,
+        email: leaderAsMember.email,
+        church: leaderAsMember.church,
+        role: newLeader.leaderType,
+        location: leaderAsMember.location,
+        occupation: leaderAsMember.occupation,
+        education: leaderAsMember.education,
+        foundationClass: leaderAsMember.foundationClass,
+        lastServiceType: `${newLeader.leaderType} Pass`,
+      }),
+    );
     await generateAndDownloadQrPass(leaderAsMember, newLeader.church, `${newLeader.leaderType} Pass`, timestamp);
 
     if (newLeader.email) {
@@ -726,6 +823,17 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
           <span><strong>CEKB Group</strong><small>Christ Embassy Korle Bu</small></span>
         </Button>
         <div className="flex items-center gap-2.5">
+          {savedPasses.length > 0 && (
+            <Button
+              variant="secondary"
+              aria-label="My Code"
+              onClick={() => setShowMyCodeModal(true)}
+              className="flex items-center gap-1.5 px-3 sm:px-3.5 py-2 font-bold text-xs rounded-xl border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100"
+            >
+              <span className="material-symbols-outlined text-[18px]">qr_code_2</span>
+              <span>My Code</span>
+            </Button>
+          )}
           <Button
             variant="secondary"
             aria-label="Get App"
@@ -733,7 +841,7 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
             className="flex items-center gap-2 px-3.5 sm:px-4 py-2 font-semibold text-xs rounded-xl"
           >
             <span className="material-symbols-outlined text-[18px]">install_mobile</span>
-            <span>Get App</span>
+            <span className="hidden sm:inline">Get App</span>
           </Button>
           <Button
             variant="primary"
@@ -753,6 +861,8 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
         {activeTab === 'home' && (
           <HeroSection
             onNavigate={(tab) => { setActiveTab(tab); if (tab === 'attendance') setAttSuccessPass(null); }}
+            hasSavedPass={savedPasses.length > 0}
+            onOpenMyCode={() => setShowMyCodeModal(true)}
           />
         )}
 
@@ -815,6 +925,31 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
               </div>
             </div>
 
+            {!attSuccessPass && savedPasses.length > 0 && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-blue-200 bg-blue-50/70 px-4 py-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="material-symbols-outlined text-blue-700 text-[22px] shrink-0">qr_code_2</span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 truncate">
+                      Welcome back, {savedPasses[0].fullName}
+                    </p>
+                    <p className="text-[11px] text-slate-600">
+                      Your QR pass is saved on this browser. Tap <strong>My Code</strong> to scan at the entrance.
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="primary"
+                  onClick={() => setShowMyCodeModal(true)}
+                  className="shrink-0 justify-center text-xs px-4 py-2"
+                >
+                  <span className="material-symbols-outlined text-[16px]">qr_code_2</span>
+                  <span>My Code</span>
+                </Button>
+              </div>
+            )}
+
             {attSuccessPass ? (
               <motion.div
                 initial={{ opacity: 0, scale: 0.95 }}
@@ -841,8 +976,8 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
                   <p className="text-xs text-slate-600 mt-1">
                     God bless you for coming to church, <span className="font-bold text-slate-900">{attSuccessPass.memberName}</span>!{' '}
                     {passSaveOutcome === 'shared' || passSaveOutcome === 'downloaded'
-                      ? 'Your personal Digital Attendance Pass QR Code has been saved to your device.'
-                      : 'Save your personal Digital Attendance Pass below — press and hold the image, or tap Save Pass.'}
+                      ? 'Your personal Digital Attendance Pass QR Code has been saved to your device and stored in this browser under My Code.'
+                      : 'Your code is now saved in this browser under My Code. You can also save the pass image below or press and hold it.'}
                   </p>
 
                 </div>
@@ -908,6 +1043,16 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
                     <span>Save Pass to My Phone</span>
                   </button>
 
+
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => setShowMyCodeModal(true)}
+                    className="justify-center text-xs py-3 px-4 border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">qr_code_2</span>
+                    <span>View My Code</span>
+                  </Button>
 
                   <button
                     onClick={() => {
@@ -1237,6 +1382,11 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
                       </option>
                     ))}
                   </select>
+                  {churchCustomServiceTypes.length > 0 && (
+                    <p className="text-[11px] text-blue-700 mt-1 font-medium">
+                      Showing default services and programs added by {attChurch}.
+                    </p>
+                  )}
                 </div>
 
                 <Button
@@ -1938,6 +2088,20 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({
           </div>
         </div>
       )}
+      <MyCodeModal
+        passes={savedPasses}
+        isOpen={showMyCodeModal}
+        onClose={() => setShowMyCodeModal(false)}
+        onRemovePass={(id) => {
+          const next = removeSavedMyPass(id);
+          setSavedPasses(next);
+          if (next.length === 0) setShowMyCodeModal(false);
+        }}
+        onCheckInAgain={() => {
+          setActiveTab('attendance');
+          setAttSuccessPass(null);
+        }}
+      />
     </div>
   );
 };

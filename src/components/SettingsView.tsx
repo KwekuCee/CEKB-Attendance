@@ -14,6 +14,10 @@ import {
   saveServiceTypeToSupabase,
   deleteServiceTypeFromSupabase,
   fetchServiceTypesFromSupabase,
+  fetchServiceTypeCatalogFromSupabase,
+  addChurchServiceType,
+  deleteChurchServiceType,
+  type ServiceTypeEntry,
   fetchServiceSchedulesFromSupabase,
   setServiceStartTime,
   getStoredSession,
@@ -145,23 +149,55 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     'Special Service'
   ]);
   const [newServiceName, setNewServiceName] = useState('');
+  const [newServiceStartTime, setNewServiceStartTime] = useState('');
+  const [isSavingService, setIsSavingService] = useState(false);
+  const [serviceCatalogEntries, setServiceCatalogEntries] = useState<ServiceTypeEntry[]>([]);
   const [serviceSchedules, setServiceSchedules] = useState<Record<string, { startTime: string; lateAfterMinutes: number }>>({});
   const [savingScheduleFor, setSavingScheduleFor] = useState<string | null>(null);
 
+  const loadServiceCatalog = async () => {
+    try {
+      const catalog = await fetchServiceTypeCatalogFromSupabase();
+      const churchId = matchingChurch?.id || '';
+      const churchKey = (matchingChurch?.name || user?.church || '').trim().toLowerCase();
+      const customForChurch =
+        (churchId && catalog.byChurchId[churchId]) ||
+        (churchKey && catalog.byChurchName[churchKey]) ||
+        [];
+      const visibleEntries = isSuperadmin
+        ? catalog.global
+        : [...catalog.global, ...customForChurch];
+      setServiceCatalogEntries(visibleEntries);
+      const names = Array.from(new Set(visibleEntries.map((e) => e.name).filter(Boolean)));
+      if (names.length > 0) setGlobalServiceList(names);
+      const map: Record<string, { startTime: string; lateAfterMinutes: number }> = {};
+      visibleEntries.forEach((s) => {
+        map[s.name] = {
+          startTime: s.startTime || '',
+          lateAfterMinutes: s.lateAfterMinutes ?? 15,
+        };
+      });
+      setServiceSchedules(map);
+    } catch {
+      // Fallback to legacy fetch
+      fetchServiceSchedulesFromSupabase()
+        .then((list: ServiceSchedule[]) => {
+          const map: Record<string, { startTime: string; lateAfterMinutes: number }> = {};
+          list.forEach((s) => {
+            map[s.name] = {
+              startTime: s.startTime || '',
+              lateAfterMinutes: s.lateAfterMinutes ?? 15,
+            };
+          });
+          setServiceSchedules(map);
+        })
+        .catch(() => {});
+    }
+  };
+
   useEffect(() => {
-    fetchServiceSchedulesFromSupabase()
-      .then((list: ServiceSchedule[]) => {
-        const map: Record<string, { startTime: string; lateAfterMinutes: number }> = {};
-        list.forEach((s) => {
-          map[s.name] = {
-            startTime: s.startTime || '',
-            lateAfterMinutes: s.lateAfterMinutes ?? 15,
-          };
-        });
-        setServiceSchedules(map);
-      })
-      .catch(() => {});
-  }, []);
+    void loadServiceCatalog();
+  }, [isSuperadmin, matchingChurch?.id, user?.church]);
 
   const handleSaveSchedule = async (srvName: string) => {
     const entry = serviceSchedules[srvName] || { startTime: '', lateAfterMinutes: 15 };
@@ -206,14 +242,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   }, [isSuperadmin, user.email]);
 
-  // Load service types on mount
-  useEffect(() => {
-    fetchServiceTypesFromSupabase().then(types => {
-      if (types && types.length > 0) {
-        setGlobalServiceList(types);
-      }
-    }).catch(() => {});
-  }, []);
+  // Service catalog is loaded via loadServiceCatalog above
 
   // Synchronize when matching records update
   useEffect(() => {
@@ -406,33 +435,64 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleAddGlobalService = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newServiceName.trim()) return;
-    const name = newServiceName.trim();
-    const updated = Array.from(new Set([...globalServiceList, name]));
-    setGlobalServiceList(updated);
-    setNewServiceName('');
-    
-    // Save to database
-    await saveServiceTypeToSupabase(name);
-    onUpdateServiceTypes?.(updated);
-    
-    triggerToast(`Added & saved Global Service Program: "${name}"`);
-    onAddAuditLog?.({
-      id: `LOG-${Date.now()}`,
-      action: `Added global service type "${name}" to Supabase database`,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      icon: 'tune',
-      user: user.name,
-      category: 'System'
-    });
+    const name = newServiceName.trim().replace(/\s+/g, ' ');
+    if (!name || isSavingService) return;
+    setIsSavingService(true);
+    try {
+      const res = await addChurchServiceType({
+        name,
+        startTime: newServiceStartTime || undefined,
+        lateAfterMinutes: 15,
+        isGlobal: isSuperadmin,
+        churchId: !isSuperadmin ? matchingChurch?.id : undefined,
+      });
+      if (!res.ok) {
+        triggerToast(res.error || 'Could not save service program.');
+        return;
+      }
+      setNewServiceName('');
+      setNewServiceStartTime('');
+      await loadServiceCatalog();
+      const updated = Array.from(new Set([...globalServiceList, name]));
+      setGlobalServiceList(updated);
+      onUpdateServiceTypes?.(updated);
+
+      triggerToast(
+        isSuperadmin
+          ? `Added default service program: "${name}"`
+          : `Added "${name}" for ${user.church || 'your church'} — members will see it on the attendance form!`,
+      );
+      onAddAuditLog?.({
+        id: `LOG-${Date.now()}`,
+        action: isSuperadmin
+          ? `Added global service type "${name}"`
+          : `Added church service program "${name}" for ${user.church}`,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        icon: 'tune',
+        user: user.name,
+        category: 'System'
+      });
+    } finally {
+      setIsSavingService(false);
+    }
   };
 
   const handleRemoveGlobalService = async (service: string) => {
+    const entry = serviceCatalogEntries.find((e) => e.name.toLowerCase() === service.toLowerCase());
+    if (entry && entry.id && !entry.id.startsWith('default-')) {
+      const res = await deleteChurchServiceType({ id: entry.id });
+      if (!res.ok) {
+        triggerToast(res.error || `Could not remove "${service}".`);
+        return;
+      }
+    } else {
+      await deleteServiceTypeFromSupabase(service);
+    }
     const updated = globalServiceList.filter(s => s !== service);
     setGlobalServiceList(updated);
-    await deleteServiceTypeFromSupabase(service);
+    setServiceCatalogEntries((prev) => prev.filter((e) => e.name !== service));
     onUpdateServiceTypes?.(updated);
-    triggerToast(`Removed service type "${service}" from database`);
+    triggerToast(`Removed service program "${service}"`);
   };
 
   const handleSaveSettings = async () => {
@@ -810,46 +870,69 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <div>
                 <h3 className="font-headline font-bold text-base text-slate-900">
-                  {isSuperadmin ? 'Global Service Programs & Late Cutoffs' : 'Service Start Times & Late Cutoffs'}
+                  {isSuperadmin
+                    ? 'Global Service Programs & Late Cutoffs'
+                    : `${user.church || 'Church'} Programs, Service Types & Late Cutoffs`}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Check-ins remain open for everyone, and arrivals after the cutoff window are automatically flagged as Late.
+                  {isSuperadmin
+                    ? 'Default services appear for every church. Arrivals after the cutoff window are automatically flagged as Late.'
+                    : `Add programs or special services for ${user.church || 'your church'} — when members select your church on the attendance form, they see these alongside the default services.`}
                 </p>
               </div>
               <span className="material-symbols-outlined text-blue-600 text-[24px]">schedule</span>
             </div>
 
-            {isSuperadmin && (
-              <form onSubmit={handleAddGlobalService} className="flex gap-2 max-w-xl">
+            {(isSuperadmin || user.role === 'Church Pastor' || user.role === 'Church Admin') && (
+              <form onSubmit={handleAddGlobalService} className="flex flex-col sm:flex-row gap-2 max-w-2xl">
                 <input
                   type="text"
-                  placeholder="Enter new global service name (e.g. Wednesday Communion Service)..."
+                  placeholder={
+                    isSuperadmin
+                      ? 'Add default service (e.g. Wednesday Communion Service)...'
+                      : `Add program for ${user.church || 'your church'} (e.g. Night of Bliss, Youth Summit)...`
+                  }
                   value={newServiceName}
                   onChange={(e) => setNewServiceName(e.target.value)}
                   className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-900 font-semibold outline-none focus:border-blue-600"
                 />
-                <button
+                <input
+                  type="time"
+                  value={newServiceStartTime}
+                  onChange={(e) => setNewServiceStartTime(e.target.value)}
+                  aria-label="Optional start time"
+                  className="sm:w-32 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 font-semibold outline-none focus:border-blue-600"
+                />
+                <Button
                   type="submit"
-                  className="bg-blue-700 hover:bg-blue-800 text-white font-extrabold text-xs px-4 py-2 rounded-xl cursor-pointer shrink-0 active:scale-98"
+                  variant="primary"
+                  disabled={isSavingService || !newServiceName.trim()}
+                  className="text-xs px-4 py-2 shrink-0"
                 >
-                  Add & Save to Database
-                </button>
+                  {isSavingService ? 'Saving...' : isSuperadmin ? 'Add Default Service' : 'Add Program'}
+                </Button>
               </form>
             )}
 
             <div className="divide-y divide-slate-100 border border-slate-200 rounded-2xl overflow-hidden">
               {globalServiceList.map((srv, idx) => {
+                const entry = serviceCatalogEntries.find((e) => e.name.toLowerCase() === srv.toLowerCase());
+                const isCustomForChurch = Boolean(entry && !entry.isGlobal);
+                const canDelete = isSuperadmin || isCustomForChurch;
                 const draft = serviceSchedules[srv] || { startTime: '', lateAfterMinutes: 15 };
                 const preview = computeLateArrival({
                   checkInTime: null,
                   schedule: { name: srv, startTime: draft.startTime || null, lateAfterMinutes: draft.lateAfterMinutes },
                 });
                 return (
-                  <div key={idx} className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors">
+                  <div key={entry?.id || `${srv}-${idx}`} className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors">
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="material-symbols-outlined text-blue-600 text-[18px]">event_available</span>
                         <span className="font-bold text-sm text-slate-900">{srv}</span>
+                        <span className="text-[11px] font-semibold text-slate-500">
+                          {isCustomForChurch ? `· ${user.church || 'This church'} program` : '· Default service'}
+                        </span>
                       </div>
                       <p className="text-[11px] text-slate-500 mt-1">
                         {draft.startTime
@@ -896,11 +979,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       >
                         {savingScheduleFor === srv ? 'Saving...' : 'Save Timing'}
                       </Button>
-                      {isSuperadmin && (
+                      {canDelete && (
                         <button
                           onClick={() => handleRemoveGlobalService(srv)}
                           className="text-slate-400 hover:text-rose-600 p-1 cursor-pointer transition-colors"
-                          title="Delete Service Program"
+                          title={isCustomForChurch ? 'Remove Church Program' : 'Delete Service Program'}
                         >
                           <span className="material-symbols-outlined text-[18px]">delete</span>
                         </button>
